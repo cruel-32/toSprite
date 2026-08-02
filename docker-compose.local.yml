@@ -1,0 +1,25 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: dev
+    ports:
+      - "${DEV_PORT:-3003}:3003"
+    environment:
+      - NODE_ENV=development
+      - UPLOAD_DIR=/tmp/uploads
+      - OUTPUT_DIR=/tmp/output
+      - MAX_FILE_SIZE=104857600  # 100MB
+      - WATCHPACK_POLLING=true
+    volumes:
+      - .:/app
+      - /app/node_modules
+      - /app/.next
+      - upload_data:/tmp/uploads
+      - output_data:/tmp/output
+    command: pnpm exec next dev -H 0.0.0.0 -p 3003
+
+volumes:
+  upload_data:
+  output_data:
