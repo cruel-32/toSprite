@@ -8,29 +8,25 @@ import { formatTime } from '@/lib/utils'
 import { moveCrop, resizeCrop, type ResizeHandle } from '@/lib/crop'
 import type { CropArea } from '@/lib/types'
 
-interface LoopRange {
-  start: number
-  end: number
-}
+const MIN_RANGE_DURATION = 0.1
 
 interface VideoPlayerProps {
-  src: string
+  videoId: string
   cropArea?: CropArea | null
   lockAspectRatio?: boolean
   onCropChange?: (crop: CropArea) => void
-  /** While playing, wrap back to `start` whenever playback reaches `end`. */
-  loopRange?: LoopRange | null
-  /** If provided, the loop range markers on the seek bar become draggable. */
-  onLoopRangeChange?: (range: LoopRange) => void
   onTimeUpdate?: (time: number) => void
   onDurationChange?: (duration: number) => void
   onVideoLoad?: (width: number, height: number) => void
+  /** Marked loop/extraction range — dragging the seek-bar markers edits this,
+   * and playback loops within it instead of playing past it. */
+  startTime: number
+  endTime: number
+  onRangeChange?: (patch: { startTime?: number; endTime?: number }) => void
 }
 
 export interface VideoPlayerHandle {
-  /** Draws the current video frame (optionally cropped) onto an offscreen canvas. */
   captureFrame: (crop?: CropArea | null) => HTMLCanvasElement | null
-  /** Seeks playback to the given time (seconds), without changing play/pause state. */
   seekTo: (time: number) => void
 }
 
@@ -42,27 +38,45 @@ type DragInfo = {
 }
 
 export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(function VideoPlayer({
-  src,
+  videoId,
   cropArea,
   lockAspectRatio = false,
   onCropChange,
-  loopRange,
-  onLoopRangeChange,
   onTimeUpdate,
   onDurationChange,
-  onVideoLoad
+  onVideoLoad,
+  startTime,
+  endTime,
+  onRangeChange
 }, ref) {
   const videoRef = useRef<HTMLVideoElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const seekBarRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<DragInfo | null>(null)
-  const rangeDragRef = useRef<'start' | 'end' | null>(null)
+  const rangeDragRef = useRef<{ edge: 'start' | 'end' } | null>(null)
+
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [isSeeking, setIsSeeking] = useState(false)
   const [videoSize, setVideoSize] = useState({ width: 0, height: 0 })
   const [displaySize, setDisplaySize] = useState({ width: 0, height: 0 })
+
+  const updateDisplaySize = useCallback(() => {
+    if (!videoRef.current || !containerRef.current) return
+    const rect = videoRef.current.getBoundingClientRect()
+    setDisplaySize({ width: rect.width, height: rect.height })
+  }, [])
+
+  const handleLoadedMetadata = useCallback(() => {
+    const video = videoRef.current
+    if (!video) return
+    setDuration(video.duration)
+    onDurationChange?.(video.duration)
+    setVideoSize({ width: video.videoWidth, height: video.videoHeight })
+    onVideoLoad?.(video.videoWidth, video.videoHeight)
+    updateDisplaySize()
+  }, [onDurationChange, onVideoLoad, updateDisplaySize])
 
   useImperativeHandle(ref, () => ({
     captureFrame: (crop) => {
@@ -83,136 +97,109 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh)
       return canvas
     },
-    seekTo: (time) => {
-      if (!videoRef.current) return
-      videoRef.current.currentTime = time
-      setCurrentTime(time)
-      onTimeUpdate?.(time)
+    seekTo: (t) => {
+      const video = videoRef.current
+      if (!video) return
+      video.currentTime = t
+      setCurrentTime(t)
+      onTimeUpdate?.(t)
     }
   }), [onTimeUpdate])
 
-  const hasLoopRange = !!loopRange && loopRange.end > loopRange.start
-
-  const togglePlay = useCallback(() => {
-    if (!videoRef.current) return
-
-    if (isPlaying) {
-      videoRef.current.pause()
-    } else {
-      // Jump back into range before resuming if playback drifted outside it (e.g. via scrubbing)
-      if (hasLoopRange && loopRange && (videoRef.current.currentTime < loopRange.start || videoRef.current.currentTime >= loopRange.end)) {
-        videoRef.current.currentTime = loopRange.start
-        setCurrentTime(loopRange.start)
-      }
-      videoRef.current.play()
-    }
-    setIsPlaying(!isPlaying)
-  }, [isPlaying, hasLoopRange, loopRange])
-
+  // Loop playback within [startTime, endTime] instead of playing past it —
+  // that marked range is what actually gets extracted.
   const handleTimeUpdate = useCallback(() => {
-    if (!videoRef.current || isSeeking) return
+    const video = videoRef.current
+    if (!video || isSeeking) return
 
-    if (hasLoopRange && loopRange && isPlaying && videoRef.current.currentTime >= loopRange.end) {
-      videoRef.current.currentTime = loopRange.start
-      setCurrentTime(loopRange.start)
-      onTimeUpdate?.(loopRange.start)
+    if (video.currentTime >= endTime - 0.02) {
+      video.currentTime = startTime
+      setCurrentTime(startTime)
+      onTimeUpdate?.(startTime)
       return
     }
 
-    const time = videoRef.current.currentTime
-    setCurrentTime(time)
-    onTimeUpdate?.(time)
-  }, [isSeeking, onTimeUpdate, hasLoopRange, loopRange, isPlaying])
+    setCurrentTime(video.currentTime)
+    onTimeUpdate?.(video.currentTime)
+  }, [isSeeking, startTime, endTime, onTimeUpdate])
 
   const handleEnded = useCallback(() => {
-    if (hasLoopRange && loopRange && videoRef.current) {
-      videoRef.current.currentTime = loopRange.start
-      videoRef.current.play()
-      return
-    }
-    setIsPlaying(false)
-  }, [hasLoopRange, loopRange])
-
-  const handleLoadedMetadata = useCallback(() => {
-    if (!videoRef.current) return
-    const dur = videoRef.current.duration
-    const vw = videoRef.current.videoWidth
-    const vh = videoRef.current.videoHeight
-    setDuration(dur)
-    setVideoSize({ width: vw, height: vh })
-    onDurationChange?.(dur)
-    onVideoLoad?.(vw, vh)
-  }, [onDurationChange, onVideoLoad])
-
-  const updateDisplaySize = useCallback(() => {
-    if (!videoRef.current || !containerRef.current) return
-    const rect = videoRef.current.getBoundingClientRect()
-    setDisplaySize({ width: rect.width, height: rect.height })
-  }, [])
+    const video = videoRef.current
+    if (!video) return
+    video.currentTime = startTime
+    setCurrentTime(startTime)
+    onTimeUpdate?.(startTime)
+    video.play()
+  }, [startTime, onTimeUpdate])
 
   useEffect(() => {
-    updateDisplaySize()
     window.addEventListener('resize', updateDisplaySize)
     return () => window.removeEventListener('resize', updateDisplaySize)
   }, [updateDisplaySize])
 
-  useEffect(() => {
-    if (videoSize.width > 0) {
-      updateDisplaySize()
+  const togglePlay = useCallback(() => {
+    const video = videoRef.current
+    if (!video) return
+    if (isPlaying) {
+      video.pause()
+    } else {
+      // If we're sitting exactly at (or past) the marked end, restart from the marked start.
+      if (video.currentTime >= endTime - 0.02) {
+        video.currentTime = startTime
+        setCurrentTime(startTime)
+        onTimeUpdate?.(startTime)
+      }
+      video.play()
     }
-  }, [videoSize, updateDisplaySize])
+  }, [isPlaying, startTime, endTime, onTimeUpdate])
 
   const handleSeek = useCallback((value: number[]) => {
-    if (!videoRef.current) return
-    const time = value[0]
-    setCurrentTime(time)
-    videoRef.current.currentTime = time
-    onTimeUpdate?.(time)
+    const video = videoRef.current
+    if (!video) return
+    video.currentTime = value[0]
+    setCurrentTime(value[0])
+    onTimeUpdate?.(value[0])
   }, [onTimeUpdate])
 
-  const handleSeekStart = useCallback(() => {
-    setIsSeeking(true)
-  }, [])
-
-  const handleSeekEnd = useCallback(() => {
-    setIsSeeking(false)
-  }, [])
+  const handleSeekStart = useCallback(() => setIsSeeking(true), [])
+  const handleSeekEnd = useCallback(() => setIsSeeking(false), [])
 
   const skipToStart = useCallback(() => {
-    if (!videoRef.current) return
-    videoRef.current.currentTime = 0
+    const video = videoRef.current
+    if (!video) return
+    video.currentTime = 0
     setCurrentTime(0)
     onTimeUpdate?.(0)
   }, [onTimeUpdate])
 
   const skipToEnd = useCallback(() => {
-    if (!videoRef.current) return
-    videoRef.current.currentTime = duration
+    const video = videoRef.current
+    if (!video) return
+    video.currentTime = duration
     setCurrentTime(duration)
     onTimeUpdate?.(duration)
   }, [duration, onTimeUpdate])
 
   const stepBackward = useCallback(() => {
-    if (!videoRef.current) return
-    const fps = 30
-    const newTime = Math.max(0, videoRef.current.currentTime - 1 / fps)
-    videoRef.current.currentTime = newTime
-    setCurrentTime(newTime)
-    onTimeUpdate?.(newTime)
+    const video = videoRef.current
+    if (!video) return
+    const t = Math.max(0, video.currentTime - 1 / 30)
+    video.currentTime = t
+    setCurrentTime(t)
+    onTimeUpdate?.(t)
   }, [onTimeUpdate])
 
   const stepForward = useCallback(() => {
-    if (!videoRef.current) return
-    const fps = 30
-    const newTime = Math.min(duration, videoRef.current.currentTime + 1 / fps)
-    videoRef.current.currentTime = newTime
-    setCurrentTime(newTime)
-    onTimeUpdate?.(newTime)
+    const video = videoRef.current
+    if (!video) return
+    const t = Math.min(duration, video.currentTime + 1 / 30)
+    video.currentTime = t
+    setCurrentTime(t)
+    onTimeUpdate?.(t)
   }, [duration, onTimeUpdate])
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't hijack Space/Arrow keys while the user is typing in a form field
       const target = e.target as HTMLElement | null
       const tag = target?.tagName
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
@@ -224,18 +211,12 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         togglePlay()
       } else if (e.code === 'ArrowLeft') {
         e.preventDefault()
-        if (e.shiftKey) {
-          skipToStart()
-        } else {
-          stepBackward()
-        }
+        if (e.shiftKey) skipToStart()
+        else stepBackward()
       } else if (e.code === 'ArrowRight') {
         e.preventDefault()
-        if (e.shiftKey) {
-          skipToEnd()
-        } else {
-          stepForward()
-        }
+        if (e.shiftKey) skipToEnd()
+        else stepForward()
       }
     }
 
@@ -243,10 +224,37 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [togglePlay, skipToStart, skipToEnd, stepBackward, stepForward])
 
+  // Draggable start/end markers overlaid on the seek bar — this marked range
+  // is what actually gets extracted, and playback loops within it.
+  const beginRangeDrag = useCallback((edge: 'start' | 'end') => (e: React.PointerEvent) => {
+    if (!onRangeChange) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    rangeDragRef.current = { edge }
+  }, [onRangeChange])
+
+  const handleRangeDragMove = useCallback((e: React.PointerEvent) => {
+    const drag = rangeDragRef.current
+    if (!drag || !onRangeChange) return
+    const rect = seekBarRef.current?.getBoundingClientRect()
+    if (!rect || rect.width === 0 || !duration) return
+    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
+    const t = ratio * duration
+    if (drag.edge === 'start') {
+      onRangeChange({ startTime: Math.max(0, Math.min(t, endTime - MIN_RANGE_DURATION)) })
+    } else {
+      onRangeChange({ endTime: Math.min(duration, Math.max(t, startTime + MIN_RANGE_DURATION)) })
+    }
+  }, [onRangeChange, duration, startTime, endTime])
+
+  const endRangeDrag = useCallback(() => {
+    rangeDragRef.current = null
+  }, [])
+
   // `object-contain` letterboxes/pillarboxes the video whenever its aspect ratio
   // doesn't match the container, so the rendered pixels are a smaller, centered
-  // box inside the <video> element rather than the whole element. All overlay
-  // math needs to be relative to that inner content box, not the element box.
+  // box inside the <video> element rather than the whole element.
   const getVideoContentBox = useCallback(() => {
     if (videoSize.width === 0 || videoSize.height === 0 || displaySize.width === 0 || displaySize.height === 0) {
       return null
@@ -263,11 +271,9 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     }
   }, [videoSize, displaySize])
 
-  // Calculate crop overlay position in display coordinates
   const getCropOverlayStyle = () => {
     const contentBox = getVideoContentBox()
     if (!cropArea || !contentBox) return null
-
     return {
       left: contentBox.offsetX + cropArea.x * contentBox.scale,
       top: contentBox.offsetY + cropArea.y * contentBox.scale,
@@ -278,7 +284,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
   const cropOverlay = getCropOverlayStyle()
 
-  // Drag-to-adjust crop guides directly on the video
   const beginDrag = useCallback((handle: 'move' | ResizeHandle) => (e: React.PointerEvent) => {
     if (!cropArea || !onCropChange) return
     e.preventDefault()
@@ -311,49 +316,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     dragRef.current = null
   }, [])
 
-  // Drag-to-adjust the loop range markers directly on the seek bar
-  const MIN_LOOP_RANGE_GAP = 0.05
-
-  const timeFromClientX = useCallback((clientX: number) => {
-    const rect = seekBarRef.current?.getBoundingClientRect()
-    if (!rect || rect.width === 0 || duration === 0) return null
-    const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width))
-    return ratio * duration
-  }, [duration])
-
-  const beginRangeDrag = useCallback((handle: 'start' | 'end') => (e: React.PointerEvent) => {
-    if (!onLoopRangeChange) return
-    e.preventDefault()
-    e.stopPropagation()
-    e.currentTarget.setPointerCapture(e.pointerId)
-    rangeDragRef.current = handle
-  }, [onLoopRangeChange])
-
-  const handleRangeDragMove = useCallback((e: React.PointerEvent) => {
-    const handle = rangeDragRef.current
-    if (!handle || !onLoopRangeChange || !loopRange) return
-
-    const time = timeFromClientX(e.clientX)
-    if (time === null) return
-
-    if (handle === 'start') {
-      onLoopRangeChange({ start: Math.min(time, loopRange.end - MIN_LOOP_RANGE_GAP), end: loopRange.end })
-    } else {
-      onLoopRangeChange({ start: loopRange.start, end: Math.max(time, loopRange.start + MIN_LOOP_RANGE_GAP) })
-    }
-  }, [onLoopRangeChange, loopRange, timeFromClientX])
-
-  const endRangeDrag = useCallback(() => {
-    rangeDragRef.current = null
-  }, [])
-
-  const rangeDragHandlers = (handle: 'start' | 'end') => ({
-    onPointerDown: beginRangeDrag(handle),
-    onPointerMove: handleRangeDragMove,
-    onPointerUp: endRangeDrag,
-    onPointerCancel: endRangeDrag,
-  })
-
   const dragHandlers = (handle: 'move' | ResizeHandle) => ({
     onPointerDown: beginDrag(handle),
     onPointerMove: handleDragMove,
@@ -372,64 +334,25 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       >
         <video
           ref={videoRef}
-          src={src}
+          src={`/api/upload/${videoId}`}
           className="w-full h-full object-contain"
-          onTimeUpdate={handleTimeUpdate}
           onLoadedMetadata={handleLoadedMetadata}
+          onTimeUpdate={handleTimeUpdate}
+          onEnded={handleEnded}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
-          onEnded={handleEnded}
           onLoadedData={updateDisplaySize}
         />
 
-        {/* Crop overlay */}
         {cropArea && cropOverlay && (
           <>
-            {/* Darkened areas outside crop */}
             <div className="absolute inset-0 pointer-events-none">
-              {/* Top */}
-              <div
-                className="absolute bg-black/60"
-                style={{
-                  left: 0,
-                  top: 0,
-                  right: 0,
-                  height: cropOverlay.top,
-                }}
-              />
-              {/* Bottom */}
-              <div
-                className="absolute bg-black/60"
-                style={{
-                  left: 0,
-                  top: cropOverlay.top + cropOverlay.height,
-                  right: 0,
-                  bottom: 0,
-                }}
-              />
-              {/* Left */}
-              <div
-                className="absolute bg-black/60"
-                style={{
-                  left: 0,
-                  top: cropOverlay.top,
-                  width: cropOverlay.left,
-                  height: cropOverlay.height,
-                }}
-              />
-              {/* Right */}
-              <div
-                className="absolute bg-black/60"
-                style={{
-                  left: cropOverlay.left + cropOverlay.width,
-                  top: cropOverlay.top,
-                  right: 0,
-                  height: cropOverlay.height,
-                }}
-              />
+              <div className="absolute bg-black/60" style={{ left: 0, top: 0, right: 0, height: cropOverlay.top }} />
+              <div className="absolute bg-black/60" style={{ left: 0, top: cropOverlay.top + cropOverlay.height, right: 0, bottom: 0 }} />
+              <div className="absolute bg-black/60" style={{ left: 0, top: cropOverlay.top, width: cropOverlay.left, height: cropOverlay.height }} />
+              <div className="absolute bg-black/60" style={{ left: cropOverlay.left + cropOverlay.width, top: cropOverlay.top, right: 0, height: cropOverlay.height }} />
             </div>
 
-            {/* Crop border (draggable to move) */}
             <div
               className="absolute border-2 border-primary touch-none"
               style={{
@@ -441,54 +364,25 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
               }}
               {...(onCropChange ? dragHandlers('move') : {})}
             >
-              {/* Grid lines (rule of thirds) */}
               <div className="absolute left-1/3 top-0 bottom-0 w-px bg-primary/40 pointer-events-none" />
               <div className="absolute left-2/3 top-0 bottom-0 w-px bg-primary/40 pointer-events-none" />
               <div className="absolute top-1/3 left-0 right-0 h-px bg-primary/40 pointer-events-none" />
               <div className="absolute top-2/3 left-0 right-0 h-px bg-primary/40 pointer-events-none" />
 
-              {/* Size label */}
               <div className="absolute -bottom-7 left-1/2 -translate-x-1/2 bg-primary text-primary-foreground text-xs px-2 py-0.5 rounded whitespace-nowrap pointer-events-none">
                 {cropArea.width} × {cropArea.height}
               </div>
 
               {onCropChange && (
                 <>
-                  {/* Corner resize handles */}
-                  <div className={cornerHandleClass} style={{ left: 0, top: 0, cursor: 'nwse-resize' }} {...dragHandlers('nw')}>
-                    <div className={cornerDotClass} />
-                  </div>
-                  <div className={cornerHandleClass} style={{ right: 0, top: 0, left: 'auto', cursor: 'nesw-resize' }} {...dragHandlers('ne')}>
-                    <div className={cornerDotClass} />
-                  </div>
-                  <div className={cornerHandleClass} style={{ left: 0, bottom: 0, top: 'auto', cursor: 'nesw-resize' }} {...dragHandlers('sw')}>
-                    <div className={cornerDotClass} />
-                  </div>
-                  <div className={cornerHandleClass} style={{ right: 0, bottom: 0, left: 'auto', top: 'auto', cursor: 'nwse-resize' }} {...dragHandlers('se')}>
-                    <div className={cornerDotClass} />
-                  </div>
-
-                  {/* Edge resize handles */}
-                  <div
-                    className="absolute h-3 -top-1.5 touch-none"
-                    style={{ left: '20%', right: '20%', cursor: 'ns-resize' }}
-                    {...dragHandlers('n')}
-                  />
-                  <div
-                    className="absolute h-3 -bottom-1.5 touch-none"
-                    style={{ left: '20%', right: '20%', cursor: 'ns-resize' }}
-                    {...dragHandlers('s')}
-                  />
-                  <div
-                    className="absolute w-3 -left-1.5 touch-none"
-                    style={{ top: '20%', bottom: '20%', cursor: 'ew-resize' }}
-                    {...dragHandlers('w')}
-                  />
-                  <div
-                    className="absolute w-3 -right-1.5 touch-none"
-                    style={{ top: '20%', bottom: '20%', cursor: 'ew-resize' }}
-                    {...dragHandlers('e')}
-                  />
+                  <div className={cornerHandleClass} style={{ left: 0, top: 0, cursor: 'nwse-resize' }} {...dragHandlers('nw')}><div className={cornerDotClass} /></div>
+                  <div className={cornerHandleClass} style={{ right: 0, top: 0, left: 'auto', cursor: 'nesw-resize' }} {...dragHandlers('ne')}><div className={cornerDotClass} /></div>
+                  <div className={cornerHandleClass} style={{ left: 0, bottom: 0, top: 'auto', cursor: 'nesw-resize' }} {...dragHandlers('sw')}><div className={cornerDotClass} /></div>
+                  <div className={cornerHandleClass} style={{ right: 0, bottom: 0, left: 'auto', top: 'auto', cursor: 'nwse-resize' }} {...dragHandlers('se')}><div className={cornerDotClass} /></div>
+                  <div className="absolute h-3 -top-1.5 touch-none" style={{ left: '20%', right: '20%', cursor: 'ns-resize' }} {...dragHandlers('n')} />
+                  <div className="absolute h-3 -bottom-1.5 touch-none" style={{ left: '20%', right: '20%', cursor: 'ns-resize' }} {...dragHandlers('s')} />
+                  <div className="absolute w-3 -left-1.5 touch-none" style={{ top: '20%', bottom: '20%', cursor: 'ew-resize' }} {...dragHandlers('w')} />
+                  <div className="absolute w-3 -right-1.5 touch-none" style={{ top: '20%', bottom: '20%', cursor: 'ew-resize' }} {...dragHandlers('e')} />
                 </>
               )}
             </div>
@@ -497,7 +391,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       </div>
 
       <div className="space-y-3 bg-card p-4 rounded-lg border">
-        {/* Seek bar */}
         <div ref={seekBarRef} className="relative py-2">
           <Slider
             value={[currentTime]}
@@ -510,91 +403,56 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
             className="cursor-pointer"
           />
 
-          {/* Loop range: highlighted band + draggable start/end markers */}
-          {loopRange && duration > 0 && (
+          {duration > 0 && (
             <>
               <div
                 className="absolute top-1/2 -translate-y-1/2 h-2 bg-primary/25 pointer-events-none"
                 style={{
-                  left: `${(loopRange.start / duration) * 100}%`,
-                  width: `${((loopRange.end - loopRange.start) / duration) * 100}%`,
+                  left: `${(startTime / duration) * 100}%`,
+                  width: `${Math.max(0, (endTime - startTime) / duration) * 100}%`,
                 }}
               />
               <div
-                className="absolute top-1/2 w-3 h-5 -mt-2.5 -ml-1.5 bg-primary rounded-sm border-2 border-background touch-none"
-                style={{
-                  left: `${(loopRange.start / duration) * 100}%`,
-                  cursor: onLoopRangeChange ? 'ew-resize' : undefined,
-                }}
-                title={`시작: ${formatTime(loopRange.start)}`}
-                {...(onLoopRangeChange ? rangeDragHandlers('start') : {})}
+                className="absolute top-1/2 -translate-y-1/2 -ml-1 w-2 h-4 bg-primary rounded-sm cursor-ew-resize touch-none z-10"
+                style={{ left: `${(startTime / duration) * 100}%` }}
+                onPointerDown={beginRangeDrag('start')}
+                onPointerMove={handleRangeDragMove}
+                onPointerUp={endRangeDrag}
+                onPointerCancel={endRangeDrag}
+                title="시작 지점 (드래그해서 이동)"
               />
               <div
-                className="absolute top-1/2 w-3 h-5 -mt-2.5 -ml-1.5 bg-primary rounded-sm border-2 border-background touch-none"
-                style={{
-                  left: `${(loopRange.end / duration) * 100}%`,
-                  cursor: onLoopRangeChange ? 'ew-resize' : undefined,
-                }}
-                title={`종료: ${formatTime(loopRange.end)}`}
-                {...(onLoopRangeChange ? rangeDragHandlers('end') : {})}
+                className="absolute top-1/2 -translate-y-1/2 -ml-1 w-2 h-4 bg-primary rounded-sm cursor-ew-resize touch-none z-10"
+                style={{ left: `${(endTime / duration) * 100}%` }}
+                onPointerDown={beginRangeDrag('end')}
+                onPointerMove={handleRangeDragMove}
+                onPointerUp={endRangeDrag}
+                onPointerCancel={endRangeDrag}
+                title="종료 지점 (드래그해서 이동)"
               />
             </>
           )}
         </div>
 
-        {/* Time display */}
         <div className="flex items-center justify-between text-sm text-muted-foreground">
           <span>{formatTime(currentTime)}</span>
           <span>{formatTime(duration)}</span>
         </div>
 
-        {/* Controls */}
         <div className="flex items-center justify-center gap-2">
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={skipToStart}
-            title="처음으로 이동 (Shift + ←)"
-          >
+          <Button variant="outline" size="icon" onClick={skipToStart} title="처음으로 (Shift + ←)">
             <SkipBack className="w-4 h-4" />
           </Button>
-
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={stepBackward}
-            title="이전 프레임 (←)"
-          >
+          <Button variant="outline" size="icon" onClick={stepBackward} title="이전 프레임 (←)">
             <ChevronLeft className="w-4 h-4" />
           </Button>
-
-          <Button
-            size="icon"
-            onClick={togglePlay}
-            title="재생/일시정지 (Space)"
-          >
-            {isPlaying ? (
-              <Pause className="w-4 h-4" />
-            ) : (
-              <Play className="w-4 h-4" />
-            )}
+          <Button size="icon" onClick={togglePlay} title="재생/일시정지 (Space)">
+            {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
           </Button>
-
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={stepForward}
-            title="다음 프레임 (→)"
-          >
+          <Button variant="outline" size="icon" onClick={stepForward} title="다음 프레임 (→)">
             <ChevronRight className="w-4 h-4" />
           </Button>
-
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={skipToEnd}
-            title="끝으로 이동 (Shift + →)"
-          >
+          <Button variant="outline" size="icon" onClick={skipToEnd} title="끝으로 (Shift + →)">
             <SkipForward className="w-4 h-4" />
           </Button>
         </div>

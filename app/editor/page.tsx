@@ -1,7 +1,7 @@
 "use client"
 
 import { useSearchParams, useRouter } from 'next/navigation'
-import { useState, useCallback, useEffect, useRef, Suspense } from 'react'
+import { useState, useCallback, useRef, Suspense } from 'react'
 import { VideoPlayer, type VideoPlayerHandle } from '@/components/video-player'
 import { CropSelector } from '@/components/crop-selector'
 import { clampCrop } from '@/lib/crop'
@@ -20,9 +20,8 @@ import type { ChromaKeySettings, CropArea, FrameExtractSettings } from '@/lib/ty
 function EditorContent() {
   const searchParams = useSearchParams()
   const router = useRouter()
-  const videoId = searchParams.get('id')
+  const videoId = searchParams.get('videoId')
 
-  const [videoUrl, setVideoUrl] = useState<string | null>(null)
   const [videoDimensions, setVideoDimensions] = useState({ width: 1920, height: 1080 })
   const [duration, setDuration] = useState(0)
   const [currentTime, setCurrentTime] = useState(0)
@@ -58,6 +57,12 @@ function EditorContent() {
     blend: 0.08
   })
   const videoPlayerRef = useRef<VideoPlayerHandle>(null)
+  // Whether frameSettings.endTime should keep following the video's total
+  // length, or the user has pinned a custom sub-range. Plain state (not a ref
+  // mutated inside a setState updater) so it stays a pure update — React 18
+  // Strict Mode double-invokes updaters in dev, which breaks self-referential
+  // ref mutations done from inside one.
+  const [autoTrackEndTime, setAutoTrackEndTime] = useState(true)
 
   const [processing, setProcessing] = useState(false)
   const [progress, setProgress] = useState(0)
@@ -66,12 +71,6 @@ function EditorContent() {
 
   const [downloadingFrame, setDownloadingFrame] = useState(false)
   const [frameDownloadError, setFrameDownloadError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (videoId) {
-      setVideoUrl(`/api/upload/${videoId}`)
-    }
-  }, [videoId])
 
   const handleVideoLoad = useCallback((width: number, height: number) => {
     setVideoDimensions({ width, height })
@@ -95,8 +94,24 @@ function EditorContent() {
 
   const handleDurationChange = useCallback((dur: number) => {
     setDuration(dur)
-    setFrameSettings(prev => ({ ...prev, endTime: dur }))
-  }, [])
+    if (autoTrackEndTime) {
+      setFrameSettings(prev => ({ ...prev, endTime: dur }))
+    }
+  }, [autoTrackEndTime])
+
+  // Any user-driven change to frame settings decides whether endTime should keep
+  // auto-following the video duration: it does as long as it's pinned to the
+  // full length, and stops the moment the user sets a custom sub-range.
+  const handleFrameSettingsChange = useCallback((next: FrameExtractSettings) => {
+    setAutoTrackEndTime(next.endTime === duration)
+    setFrameSettings(next)
+  }, [duration])
+
+  // Dragging the in/out markers directly on the seek bar goes through the same
+  // path as editing the start/end time fields in the settings popover.
+  const handleRangeChange = useCallback((patch: { startTime?: number; endTime?: number }) => {
+    handleFrameSettingsChange({ ...frameSettings, ...patch })
+  }, [frameSettings, handleFrameSettingsChange])
 
   const handleTimeUpdate = useCallback((time: number) => {
     setCurrentTime(time)
@@ -108,10 +123,6 @@ function EditorContent() {
 
   const handleSeekTo = useCallback((time: number) => {
     videoPlayerRef.current?.seekTo(time)
-  }, [])
-
-  const handleLoopRangeChange = useCallback((range: { start: number; end: number }) => {
-    setFrameSettings(prev => ({ ...prev, startTime: range.start, endTime: range.end }))
   }, [])
 
   const handleDownloadCurrentFrame = useCallback(async () => {
@@ -224,7 +235,7 @@ function EditorContent() {
       </div>
 
       <div className="grid gap-8 lg:grid-cols-2">
-        {/* Left Column - Video Player */}
+        {/* Left Column - Player */}
         <div className="space-y-6">
           {/* Toolbar: tool buttons above the video, each opening a small popup to edit its settings */}
           <div className="flex items-center gap-2 p-2 border rounded-lg bg-card">
@@ -234,7 +245,6 @@ function EditorContent() {
                   variant="outline"
                   size="icon"
                   title="프레임 추출 설정"
-                  disabled={!videoUrl}
                 >
                   <Timer className="w-4 h-4" />
                 </Button>
@@ -244,7 +254,7 @@ function EditorContent() {
                   settings={frameSettings}
                   duration={duration}
                   currentTime={currentTime}
-                  onSettingsChange={setFrameSettings}
+                  onSettingsChange={handleFrameSettingsChange}
                   onSeekTo={handleSeekTo}
                 />
               </PopoverContent>
@@ -256,7 +266,6 @@ function EditorContent() {
                   variant={cropEnabled ? "default" : "outline"}
                   size="icon"
                   title="크롭"
-                  disabled={!videoUrl}
                 >
                   <Crop className="w-4 h-4" />
                 </Button>
@@ -282,7 +291,6 @@ function EditorContent() {
                   variant={removeBackground ? "default" : "outline"}
                   size="icon"
                   title="배경 제거"
-                  disabled={!videoUrl}
                 >
                   <Wand2 className="w-4 h-4" />
                 </Button>
@@ -298,7 +306,6 @@ function EditorContent() {
                   chromaKey={chromaKey}
                   onChromaKeyChange={setChromaKey}
                   onCaptureFrame={handleCaptureFrame}
-                  disabled={!videoUrl}
                 />
               </PopoverContent>
             </Popover>
@@ -310,7 +317,7 @@ function EditorContent() {
               size="icon"
               title="현재 프레임 다운로드"
               onClick={handleDownloadCurrentFrame}
-              disabled={!videoUrl || downloadingFrame}
+              disabled={downloadingFrame}
             >
               {downloadingFrame ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
@@ -320,20 +327,19 @@ function EditorContent() {
             </Button>
           </div>
 
-          {videoUrl && (
-            <VideoPlayer
-              ref={videoPlayerRef}
-              src={videoUrl}
-              cropArea={cropArea}
-              lockAspectRatio={cropLockAspectRatio}
-              onCropChange={cropEnabled ? handleCropChange : undefined}
-              loopRange={{ start: frameSettings.startTime, end: frameSettings.endTime }}
-              onLoopRangeChange={handleLoopRangeChange}
-              onTimeUpdate={handleTimeUpdate}
-              onDurationChange={handleDurationChange}
-              onVideoLoad={handleVideoLoad}
-            />
-          )}
+          <VideoPlayer
+            ref={videoPlayerRef}
+            videoId={videoId}
+            cropArea={cropArea}
+            lockAspectRatio={cropLockAspectRatio}
+            onCropChange={cropEnabled ? handleCropChange : undefined}
+            onTimeUpdate={handleTimeUpdate}
+            onDurationChange={handleDurationChange}
+            onVideoLoad={handleVideoLoad}
+            startTime={frameSettings.startTime}
+            endTime={frameSettings.endTime}
+            onRangeChange={handleRangeChange}
+          />
 
           {frameDownloadError && (
             <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-md">

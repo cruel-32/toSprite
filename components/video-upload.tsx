@@ -8,12 +8,12 @@ import { Progress } from '@/components/ui/progress'
 import { formatFileSize, MAX_FILE_SIZE, ACCEPTED_VIDEO_TYPES } from '@/lib/utils'
 
 interface VideoUploadProps {
-  onUploadComplete: (videoId: string, videoUrl: string) => void
+  onUploadComplete: (videoId: string) => void
 }
 
 export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
   const [isDragging, setIsDragging] = useState(false)
-  const [file, setFile] = useState<File | null>(null)
+  const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
@@ -26,6 +26,16 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
       return `파일 크기는 ${formatFileSize(MAX_FILE_SIZE)} 이하여야 해요`
     }
     return null
+  }
+
+  const handleFile = (file: File) => {
+    const validationError = validateFile(file)
+    if (validationError) {
+      setError(validationError)
+      return
+    }
+    setError(null)
+    setSelectedFile(file)
   }
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
@@ -41,89 +51,68 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault()
     setIsDragging(false)
-    setError(null)
-
-    const droppedFile = e.dataTransfer.files[0]
-    if (droppedFile) {
-      const validationError = validateFile(droppedFile)
-      if (validationError) {
-        setError(validationError)
-        return
-      }
-      setFile(droppedFile)
-    }
+    const file = e.dataTransfer.files[0]
+    if (file) handleFile(file)
   }, [])
 
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    setError(null)
-    const selectedFile = e.target.files?.[0]
-    if (selectedFile) {
-      const validationError = validateFile(selectedFile)
-      if (validationError) {
-        setError(validationError)
-        return
-      }
-      setFile(selectedFile)
-    }
+    const file = e.target.files?.[0]
+    if (file) handleFile(file)
   }, [])
 
   const handleUpload = async () => {
-    if (!file) return
+    if (!selectedFile) return
 
     setUploading(true)
     setProgress(0)
     setError(null)
 
-    try {
-      const formData = new FormData()
-      formData.append('video', file)
+    const formData = new FormData()
+    formData.append('video', selectedFile)
 
+    try {
       const xhr = new XMLHttpRequest()
 
       xhr.upload.addEventListener('progress', (e) => {
         if (e.lengthComputable) {
-          const percent = Math.round((e.loaded / e.total) * 100)
-          setProgress(percent)
+          setProgress(Math.round((e.loaded / e.total) * 100))
         }
       })
 
-      xhr.addEventListener('load', () => {
-        if (xhr.status === 200) {
-          const response = JSON.parse(xhr.responseText)
-          if (response.success) {
-            onUploadComplete(response.videoId, response.videoUrl)
+      const response = await new Promise<{ success: boolean; videoId?: string; error?: string }>((resolve, reject) => {
+        xhr.addEventListener('load', () => {
+          if (xhr.status === 200) {
+            resolve(JSON.parse(xhr.responseText))
           } else {
-            setError(response.error || '업로드에 실패했어요')
+            reject(new Error('업로드에 실패했어요'))
           }
-        } else {
-          setError('업로드에 실패했어요')
-        }
-        setUploading(false)
+        })
+        xhr.addEventListener('error', () => reject(new Error('업로드에 실패했어요')))
+        xhr.open('POST', '/api/upload')
+        xhr.send(formData)
       })
 
-      xhr.addEventListener('error', () => {
-        setError('업로드에 실패했어요')
-        setUploading(false)
-      })
-
-      xhr.open('POST', '/api/upload')
-      xhr.send(formData)
+      if (response.success && response.videoId) {
+        onUploadComplete(response.videoId)
+      } else {
+        setError(response.error || '업로드에 실패했어요')
+      }
     } catch (err) {
-      setError('업로드에 실패했어요')
+      setError(err instanceof Error ? err.message : '업로드에 실패했어요')
+    } finally {
       setUploading(false)
     }
   }
 
   const handleRemoveFile = () => {
-    setFile(null)
+    setSelectedFile(null)
     setError(null)
-    setProgress(0)
   }
 
   return (
     <Card className="w-full max-w-2xl mx-auto">
       <CardContent className="p-6">
-        {!file ? (
+        {!selectedFile ? (
           <div
             className={`
               border-2 border-dashed rounded-lg p-12 text-center cursor-pointer
@@ -159,19 +148,15 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
         ) : (
           <div className="space-y-4">
             <div className="flex items-center gap-4 p-4 bg-muted rounded-lg">
-              <FileVideo className="w-10 h-10 text-primary" />
+              <FileVideo className="w-10 h-10 text-primary shrink-0" />
               <div className="flex-1 min-w-0">
-                <p className="font-medium truncate">{file.name}</p>
+                <p className="font-medium truncate">{selectedFile.name}</p>
                 <p className="text-sm text-muted-foreground">
-                  {formatFileSize(file.size)}
+                  {formatFileSize(selectedFile.size)}
                 </p>
               </div>
               {!uploading && (
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={handleRemoveFile}
-                >
+                <Button variant="ghost" size="icon" onClick={handleRemoveFile}>
                   <X className="w-4 h-4" />
                 </Button>
               )}
@@ -187,12 +172,9 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
             )}
 
             {!uploading && (
-              <Button
-                className="w-full"
-                onClick={handleUpload}
-              >
+              <Button className="w-full" onClick={handleUpload}>
                 <Upload className="w-4 h-4 mr-2" />
-                비디오 업로드
+                업로드
               </Button>
             )}
           </div>

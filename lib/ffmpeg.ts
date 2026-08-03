@@ -75,6 +75,10 @@ function getDominantChannel(hex: string): 'red' | 'green' | 'blue' {
   return 'red'
 }
 
+/**
+ * Extracts frames from a single video, applying crop/chroma-key and the
+ * [startTime, endTime] sub-range, then sampling at `fps`.
+ */
 export async function extractFrames(
   inputPath: string,
   outputDir: string,
@@ -82,30 +86,23 @@ export async function extractFrames(
   crop?: CropArea,
   chromaKey?: ChromaKeySettings
 ): Promise<string[]> {
-  // Check FFmpeg first
   const isFFmpegInstalled = await checkFFmpegInstalled()
   if (!isFFmpegInstalled) {
     throw new FFmpegNotFoundError()
   }
 
   const { startTime, endTime, fps, maxFrames } = frameSettings
+  const outputPattern = path.join(outputDir, 'frame_%04d.png')
 
-  // Calculate duration for extraction
-  const duration = endTime - startTime
+  const filters: string[] = [
+    `trim=start=${startTime}:end=${endTime}`,
+    'setpts=PTS-STARTPTS',
+  ]
 
-  // Build filter chain
-  const filters: string[] = []
-
-  // Add crop filter if specified
   if (crop) {
     filters.push(`crop=${crop.width}:${crop.height}:${crop.x}:${crop.y}`)
   }
 
-  // Add fps filter
-  filters.push(`fps=${fps}`)
-
-  // Chroma key: remove a solid-color (e.g. green screen) background and suppress
-  // its color spill, right here during extraction instead of a separate AI pass.
   if (chromaKey) {
     const hex = sanitizeHexColor(chromaKey.color)
     const similarity = Math.max(0.00001, Math.min(1, Number(chromaKey.similarity) || 0.15)).toFixed(4)
@@ -120,16 +117,13 @@ export async function extractFrames(
     filters.push('format=rgba')
   }
 
-  const filterString = filters.length > 0 ? `-vf "${filters.join(',')}"` : ''
+  filters.push(`fps=${fps}`)
 
-  // Build ffmpeg command
-  const outputPattern = path.join(outputDir, 'frame_%04d.png')
-  const cmd = `ffmpeg -y -ss ${startTime} -i "${inputPath}" -t ${duration} ${filterString} -frames:v ${maxFrames} "${outputPattern}"`
+  const cmd = `ffmpeg -y -i "${inputPath}" -vf "${filters.join(',')}" -frames:v ${maxFrames} "${outputPattern}"`
 
   try {
-    await execAsync(cmd, { maxBuffer: 50 * 1024 * 1024 })
+    await execAsync(cmd, { maxBuffer: 100 * 1024 * 1024 })
 
-    // Get list of generated frames
     const files = await fs.readdir(outputDir)
     const frameFiles = files
       .filter(f => f.startsWith('frame_') && f.endsWith('.png'))

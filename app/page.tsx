@@ -7,9 +7,8 @@ import { FileVideo } from 'lucide-react'
 export default function HomePage() {
   const router = useRouter()
 
-  const handleUploadComplete = (videoId: string, videoUrl: string) => {
-    // Navigate to editor with video ID
-    router.push(`/editor?id=${videoId}`)
+  const handleUploadComplete = (videoId: string) => {
+    router.push(`/editor?videoId=${videoId}`)
   }
 
   return (

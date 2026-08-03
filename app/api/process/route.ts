@@ -11,7 +11,7 @@ import {
   checkFFmpegInstalled,
   removeBackgroundFromFrames,
   FFmpegNotFoundError,
-  BackgroundRemovalError
+  BackgroundRemovalError,
 } from '@/lib/ffmpeg'
 import type { ProcessingRequest } from '@/lib/types'
 
@@ -42,15 +42,13 @@ export async function POST(request: NextRequest) {
       ? { ...body.outputOptions, imageFormat: 'png' as const }
       : body.outputOptions
 
-    // Validate input
     if (!videoId) {
       return NextResponse.json(
-        { success: false, error: '비디오 ID가 필요해요' },
+        { success: false, error: '비디오가 없어요' },
         { status: 400 }
       )
     }
 
-    // Check if video exists
     const metadataPath = path.join(UPLOAD_DIR, `${videoId}.json`)
     if (!existsSync(metadataPath)) {
       return NextResponse.json(
