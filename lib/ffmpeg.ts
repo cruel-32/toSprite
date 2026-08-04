@@ -76,6 +76,26 @@ function getDominantChannel(hex: string): 'red' | 'green' | 'blue' {
 }
 
 /**
+ * The chromakey+despill filter chain, shared by the full-video extraction
+ * path and the single-frame preview endpoint so both ever produce identical
+ * results for the same settings.
+ */
+function buildChromaKeyFilters(chromaKey: ChromaKeySettings): string[] {
+  const hex = sanitizeHexColor(chromaKey.color)
+  const similarity = Math.max(0.00001, Math.min(1, Number(chromaKey.similarity) || 0.15)).toFixed(4)
+  const blend = Math.max(0, Math.min(1, Number(chromaKey.blend) || 0.1)).toFixed(4)
+  const filters = [`chromakey=0x${hex}:${similarity}:${blend}`]
+
+  const dominant = getDominantChannel(hex)
+  if (dominant !== 'red') {
+    filters.push(`despill=type=${dominant}:mix=0.6:expand=0`)
+  }
+
+  filters.push('format=rgba')
+  return filters
+}
+
+/**
  * Extracts frames from a single video, applying crop/chroma-key and the
  * [startTime, endTime] sub-range, then sampling at `fps`.
  */
@@ -104,17 +124,7 @@ export async function extractFrames(
   }
 
   if (chromaKey) {
-    const hex = sanitizeHexColor(chromaKey.color)
-    const similarity = Math.max(0.00001, Math.min(1, Number(chromaKey.similarity) || 0.15)).toFixed(4)
-    const blend = Math.max(0, Math.min(1, Number(chromaKey.blend) || 0.1)).toFixed(4)
-    filters.push(`chromakey=0x${hex}:${similarity}:${blend}`)
-
-    const dominant = getDominantChannel(hex)
-    if (dominant !== 'red') {
-      filters.push(`despill=type=${dominant}:mix=0.6:expand=0`)
-    }
-
-    filters.push('format=rgba')
+    filters.push(...buildChromaKeyFilters(chromaKey))
   }
 
   filters.push(`fps=${fps}`)
@@ -138,6 +148,37 @@ export async function extractFrames(
     }
     console.error('Error extracting frames:', error)
     throw new Error('프레임 추출에 실패했어요')
+  }
+}
+
+/**
+ * Applies the same chromakey+despill chain as `extractFrames` to a single
+ * still image. Used by the single-frame preview/download endpoint so it
+ * shares the exact ffmpeg filter (and thus exact result) with what
+ * generation actually produces, instead of an approximation.
+ */
+export async function applyChromaKeyToImage(
+  srcPath: string,
+  destPath: string,
+  chromaKey: ChromaKeySettings
+): Promise<void> {
+  const isFFmpegInstalled = await checkFFmpegInstalled()
+  if (!isFFmpegInstalled) {
+    throw new FFmpegNotFoundError()
+  }
+
+  const filters = buildChromaKeyFilters(chromaKey)
+  const cmd = `ffmpeg -y -i "${srcPath}" -vf "${filters.join(',')}" "${destPath}"`
+
+  try {
+    await execAsync(cmd, { maxBuffer: 100 * 1024 * 1024 })
+  } catch (error: unknown) {
+    const err = error as { stderr?: string }
+    if (err.stderr?.includes('command not found') || err.stderr?.includes('not recognized')) {
+      throw new FFmpegNotFoundError()
+    }
+    console.error('Error applying chroma key to image:', error)
+    throw new Error('크로마키 적용에 실패했어요')
   }
 }
 
@@ -181,6 +222,58 @@ export async function removeBackgroundFromFrames(framePaths: string[], strength 
       throw new BackgroundRemovalError()
     }
   }
+}
+
+/**
+ * Writes `srcPath` to `destPath` shifted by (offsetX, offsetY) within a canvas
+ * of the same size — content pushed past an edge is clipped, and the space
+ * revealed on the opposite edge is filled in (transparent if the source frame
+ * already has an alpha channel, opaque black otherwise). A no-op offset just
+ * copies.
+ *
+ * Deliberately preserves the source's own channel count (RGB vs RGBA) rather
+ * than always forcing RGBA: createSpriteSheet feeds the whole frame sequence
+ * to ffmpeg as an image2 sequence, and a pixel-format change partway through
+ * that sequence (e.g. one RGBA frame among otherwise-RGB frames) desyncs
+ * ffmpeg's demuxer — it silently drops a frame, shifting everything after it.
+ */
+export async function applyFrameOffset(
+  srcPath: string,
+  destPath: string,
+  offsetX: number,
+  offsetY: number
+): Promise<void> {
+  if (offsetX === 0 && offsetY === 0) {
+    await fs.copyFile(srcPath, destPath)
+    return
+  }
+
+  const sharp = (await import('sharp')).default
+  const metadata = await sharp(srcPath).metadata()
+  const width = metadata.width ?? 0
+  const height = metadata.height ?? 0
+  if (width === 0 || height === 0) {
+    await fs.copyFile(srcPath, destPath)
+    return
+  }
+
+  const hasAlpha = metadata.hasAlpha ?? false
+
+  const pipeline = sharp({
+    create: hasAlpha
+      ? { width, height, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 0 } }
+      : { width, height, channels: 3, background: { r: 0, g: 0, b: 0 } },
+  }).composite([{ input: srcPath, left: Math.round(offsetX), top: Math.round(offsetY) }])
+
+  // sharp's compositor always promotes its internal pipeline to RGBA
+  // regardless of the base canvas's declared channel count — drop it back
+  // down explicitly when the source never had one, to match the plain-copy
+  // frames elsewhere in the same sequence (see the comment above).
+  if (!hasAlpha) {
+    pipeline.removeAlpha()
+  }
+
+  await pipeline.png().toFile(destPath)
 }
 
 export async function createSpriteSheet(

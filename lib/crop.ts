@@ -25,8 +25,26 @@ export function applyCropPatch(
 
   updated.width = Math.max(MIN_CROP_SIZE, Math.min(updated.width, videoWidth))
   updated.height = Math.max(MIN_CROP_SIZE, Math.min(updated.height, videoHeight))
-  updated.x = Math.max(0, Math.min(updated.x, videoWidth - updated.width))
-  updated.y = Math.max(0, Math.min(updated.y, videoHeight - updated.height))
+
+  // Position vs. size clamps are interdependent (x is only valid up to
+  // videoWidth - width), so which one to defer to depends on which the user
+  // actually just edited. Each number input commits independently — typing a
+  // new x while width is still full-frame must not silently snap x back to 0;
+  // it should shrink width to fit the requested x instead (and vice versa for
+  // y/height), otherwise the position the user just typed gets discarded.
+  if (patch.x !== undefined) {
+    updated.x = Math.max(0, Math.min(updated.x, videoWidth - MIN_CROP_SIZE))
+    updated.width = Math.min(updated.width, videoWidth - updated.x)
+  } else {
+    updated.x = Math.max(0, Math.min(updated.x, videoWidth - updated.width))
+  }
+
+  if (patch.y !== undefined) {
+    updated.y = Math.max(0, Math.min(updated.y, videoHeight - MIN_CROP_SIZE))
+    updated.height = Math.min(updated.height, videoHeight - updated.y)
+  } else {
+    updated.y = Math.max(0, Math.min(updated.y, videoHeight - updated.height))
+  }
 
   if (lockAspectRatio && patch.width !== undefined) {
     updated.height = Math.round(updated.width / aspectRatio)

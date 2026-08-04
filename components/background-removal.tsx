@@ -5,9 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import { DebouncedNumberInput } from '@/components/ui/debounced-number-input'
-import { Loader2, Sparkles, Wand2 } from 'lucide-react'
-import { applyAlphaStrengthToBlob } from '@/lib/alpha-client'
-import { applyChromaKeyToBlob } from '@/lib/chroma-client'
+import { Loader2, Minus, Plus, Sparkles, Wand2 } from 'lucide-react'
 import type { ChromaKeySettings } from '@/lib/types'
 
 type BackgroundRemovalMode = 'ai' | 'chromakey'
@@ -30,6 +28,22 @@ const COLOR_PRESETS: { label: string; value: string }[] = [
   { label: '파랑', value: '#0000FF' },
 ]
 
+// Zoom presets for the result preview. 1 (100%) shows the frame at its
+// actual pixel size, per the user's request that it never start out smaller
+// than that.
+const ZOOM_STEPS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
+const DEFAULT_ZOOM_INDEX = ZOOM_STEPS.indexOf(1)
+
+// Swappable backdrops behind the (transparent) result, so over-aggressive
+// removal settings that eat into the subject are easy to spot against a
+// contrasting color instead of only the checkerboard pattern.
+const BG_PRESETS: { label: string; value: string }[] = [
+  { label: '격자무늬', value: 'checkerboard' },
+  { label: '흰색', value: '#FFFFFF' },
+  { label: '검정', value: '#000000' },
+  { label: '빨강', value: '#FF0000' },
+]
+
 export function BackgroundRemoval({
   enabled,
   onEnabledChange,
@@ -46,6 +60,10 @@ export function BackgroundRemoval({
   const [error, setError] = useState<string | null>(null)
   const [originalUrl, setOriginalUrl] = useState<string | null>(null)
   const [resultUrl, setResultUrl] = useState<string | null>(null)
+  const [resultNaturalSize, setResultNaturalSize] = useState<{ width: number; height: number } | null>(null)
+  const [zoomIndex, setZoomIndex] = useState(DEFAULT_ZOOM_INDEX)
+  const [previewBg, setPreviewBg] = useState<string>('checkerboard')
+  const zoom = ZOOM_STEPS[zoomIndex]
   const urlsRef = useRef<string[]>([])
 
   // Revoke object URLs on unmount / before creating new ones to avoid leaks
@@ -77,15 +95,26 @@ export function BackgroundRemoval({
         canvas.toBlob(b => (b ? resolve(b) : reject(new Error('프레임 캡처에 실패했어요'))), 'image/png')
       })
 
-      let outputBlob: Blob
+      // Runs the exact same server-side pipeline that real generation uses
+      // (ffmpeg chromakey/despill, or the server AI model) instead of a
+      // separate browser-only approximation, so this preview is an accurate
+      // prediction of the actual output.
+      const formData = new FormData()
+      formData.append('frame', sourceBlob, 'frame.png')
+      formData.append('mode', mode)
       if (mode === 'chromakey') {
-        outputBlob = await applyChromaKeyToBlob(sourceBlob, chromaKey)
+        formData.append('chromaKey', JSON.stringify(chromaKey))
       } else {
-        // Loaded on demand: the model/WASM assets are sizable and browser-only.
-        const { removeBackground } = await import('@imgly/background-removal')
-        const rawResult = await removeBackground(sourceBlob)
-        outputBlob = await applyAlphaStrengthToBlob(rawResult, strength)
+        formData.append('strength', String(strength))
       }
+
+      const response = await fetch('/api/remove-background-frame', { method: 'POST', body: formData })
+      if (!response.ok) {
+        const data = await response.json().catch(() => null)
+        throw new Error(data?.error || '배경 제거 미리보기에 실패했어요')
+      }
+      const outputBlob = await response.blob()
+      setResultNaturalSize(null)
       setResultUrl(trackUrl(URL.createObjectURL(outputBlob)))
     } catch (err) {
       setError(err instanceof Error ? err.message : '배경 제거 미리보기에 실패했어요')
@@ -100,6 +129,9 @@ export function BackgroundRemoval({
     if (!next) {
       setOriginalUrl(null)
       setResultUrl(null)
+      setResultNaturalSize(null)
+      setZoomIndex(DEFAULT_ZOOM_INDEX)
+      setPreviewBg('checkerboard')
       setError(null)
     }
   }
@@ -269,27 +301,104 @@ export function BackgroundRemoval({
           )}
 
           {(originalUrl || resultUrl) && (
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <p className="text-xs text-muted-foreground text-center">적용 전</p>
-                <div className="aspect-video rounded-md border overflow-hidden bg-black">
-                  {originalUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={originalUrl} alt="원본 프레임" className="w-full h-full object-contain" />
-                  )}
-                </div>
-              </div>
-              <div className="space-y-1">
-                <p className="text-xs text-muted-foreground text-center flex items-center justify-center gap-1">
-                  <Sparkles className="w-3 h-3" /> 적용 후
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-xs text-muted-foreground flex items-center gap-1">
+                  <Sparkles className="w-3 h-3" /> 적용 후 (원본 크기 · 확대 가능)
                 </p>
-                <div className="aspect-video rounded-md border overflow-hidden bg-transparency-grid">
-                  {resultUrl && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={resultUrl} alt="배경이 제거된 프레임" className="w-full h-full object-contain" />
-                  )}
+                <div className="flex items-center gap-1">
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-6 w-6"
+                    onClick={() => setZoomIndex(i => Math.max(0, i - 1))}
+                    disabled={zoomIndex === 0}
+                    title="축소"
+                  >
+                    <Minus className="w-3 h-3" />
+                  </Button>
+                  <span className="text-xs w-11 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    className="h-6 w-6"
+                    onClick={() => setZoomIndex(i => Math.min(ZOOM_STEPS.length - 1, i + 1))}
+                    disabled={zoomIndex === ZOOM_STEPS.length - 1}
+                    title="확대"
+                  >
+                    <Plus className="w-3 h-3" />
+                  </Button>
                 </div>
               </div>
+
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <span className="text-xs text-muted-foreground mr-0.5">배경:</span>
+                {BG_PRESETS.map(preset => (
+                  <button
+                    key={preset.value}
+                    className={`h-6 px-2 text-xs rounded border flex items-center gap-1 ${
+                      previewBg === preset.value ? 'border-primary ring-1 ring-primary' : 'border-input'
+                    }`}
+                    onClick={() => setPreviewBg(preset.value)}
+                    title={preset.value === 'checkerboard' ? '투명 배경 그대로 보기' : `${preset.label} 배경을 임시로 깔아서 확인`}
+                  >
+                    <span
+                      className={`inline-block w-3 h-3 rounded-sm border ${preset.value === 'checkerboard' ? 'bg-transparency-grid' : ''}`}
+                      style={preset.value === 'checkerboard' ? undefined : { backgroundColor: preset.value }}
+                    />
+                    {preset.label}
+                  </button>
+                ))}
+                <input
+                  type="color"
+                  value={previewBg === 'checkerboard' ? '#ffffff' : previewBg}
+                  onChange={e => setPreviewBg(e.target.value)}
+                  className="h-6 w-8 rounded border border-input cursor-pointer bg-background"
+                  title="원하는 배경색을 직접 골라서, 값을 너무 세게 줬을 때 이미지가 예기치 않게 지워지는 부분이 있는지 확인해보세요"
+                />
+              </div>
+
+              <div
+                className={`rounded-md border overflow-auto ${previewBg === 'checkerboard' ? 'bg-transparency-grid' : ''}`}
+                style={{
+                  maxHeight: '55vh',
+                  backgroundColor: previewBg === 'checkerboard' ? undefined : previewBg,
+                }}
+              >
+                {resultUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={resultUrl}
+                    alt="배경이 제거된 프레임"
+                    onLoad={e => {
+                      const img = e.currentTarget
+                      setResultNaturalSize({ width: img.naturalWidth, height: img.naturalHeight })
+                    }}
+                    style={
+                      resultNaturalSize
+                        // maxWidth: 'none' overrides Tailwind's preflight `img { max-width: 100% }` —
+                        // without it, zooming in gets silently clamped back down to the container's
+                        // current width instead of overflowing into the scrollable area.
+                        ? { display: 'block', maxWidth: 'none', width: resultNaturalSize.width * zoom, height: resultNaturalSize.height * zoom }
+                        : { display: 'block', maxWidth: '100%' }
+                    }
+                  />
+                ) : (
+                  <div className="aspect-video flex items-center justify-center text-xs text-muted-foreground">
+                    결과 없음
+                  </div>
+                )}
+              </div>
+
+              {originalUrl && (
+                <details className="text-xs">
+                  <summary className="cursor-pointer text-muted-foreground select-none">적용 전 원본 보기</summary>
+                  <div className="mt-1 aspect-video max-w-[12rem] rounded-md border overflow-hidden bg-black">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={originalUrl} alt="원본 프레임" className="w-full h-full object-contain" />
+                  </div>
+                </details>
+              )}
             </div>
           )}
         </>

@@ -34,11 +34,44 @@ export interface OutputOptions {
   chromaKey: ChromaKeySettings;
 }
 
+/** One position in the final sequence: which preview frame to use, and how far
+ * to shift its content within the frame canvas (source pixels). The same
+ * frameIndex can appear more than once (duplication) — each occurrence gets
+ * its own independent offset. */
+export interface SpriteFrameItem {
+  frameIndex: number;
+  offsetX: number;
+  offsetY: number;
+}
+
 export interface ProcessingRequest {
   videoId: string;
   crop?: CropArea;
   frameSettings: FrameExtractSettings;
   outputOptions: OutputOptions;
+  /** If set (together with frameSequence), skips re-extracting from the source
+   * video and instead composites/zips these already-extracted preview frames,
+   * in the given order (with per-item offsets applied) — see /api/preview. */
+  previewId?: string;
+  frameSequence?: SpriteFrameItem[];
+}
+
+export interface PreviewRequest {
+  videoId: string;
+  crop?: CropArea;
+  frameSettings: FrameExtractSettings;
+  removeBackground: boolean;
+  backgroundRemovalMode: 'ai' | 'chromakey';
+  backgroundRemovalStrength: number;
+  chromaKey: ChromaKeySettings;
+}
+
+export interface PreviewResponse {
+  success: boolean;
+  previewId?: string;
+  frameCount?: number;
+  frameUrls?: string[];
+  error?: string;
 }
 
 export interface ProcessingResponse {

@@ -3,6 +3,7 @@
 import { useSearchParams, useRouter } from 'next/navigation'
 import { useState, useCallback, useRef, Suspense } from 'react'
 import { VideoPlayer, type VideoPlayerHandle } from '@/components/video-player'
+import { SpritePreview, type SequenceItem } from '@/components/sprite-preview'
 import { CropSelector } from '@/components/crop-selector'
 import { clampCrop } from '@/lib/crop'
 import { FrameSettings } from '@/components/frame-settings'
@@ -12,9 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { applyAlphaStrengthToBlob } from '@/lib/alpha-client'
-import { applyChromaKeyToBlob } from '@/lib/chroma-client'
-import { ArrowLeft, Camera, Crop, Download, Loader2, RefreshCw, Timer, Wand2 } from 'lucide-react'
+import { ArrowLeft, Camera, Crop, Download, Loader2, RefreshCw, Sparkles, Timer, Wand2 } from 'lucide-react'
 import type { ChromaKeySettings, CropArea, FrameExtractSettings } from '@/lib/types'
 
 function EditorContent() {
@@ -71,6 +70,16 @@ function EditorContent() {
 
   const [downloadingFrame, setDownloadingFrame] = useState(false)
   const [frameDownloadError, setFrameDownloadError] = useState<string | null>(null)
+
+  const [previewLoading, setPreviewLoading] = useState(false)
+  const [previewError, setPreviewError] = useState<string | null>(null)
+  const [previewId, setPreviewId] = useState<string | null>(null)
+  const [frameUrls, setFrameUrls] = useState<string[]>([])
+  const [sequenceItems, setSequenceItems] = useState<SequenceItem[]>([])
+  // Snapshot of the settings that produced the current preview, so we can warn
+  // if crop/frame-range/background-removal settings drift afterward instead of
+  // silently generating a final result that doesn't match what was previewed.
+  const previewSettingsKeyRef = useRef<string | null>(null)
 
   const handleVideoLoad = useCallback((width: number, height: number) => {
     setVideoDimensions({ width, height })
@@ -140,15 +149,24 @@ function EditorContent() {
         canvas.toBlob(b => (b ? resolve(b) : reject(new Error('프레임 캡처에 실패했어요'))), 'image/png')
       })
 
-      // Match what's currently previewed: apply the same background removal in the download.
+      // Runs the same server-side pipeline real generation uses (ffmpeg
+      // chromakey/despill, or the server AI model), so the downloaded frame
+      // matches what generation actually produces.
       if (removeBackground) {
+        const formData = new FormData()
+        formData.append('frame', blob, 'frame.png')
+        formData.append('mode', backgroundRemovalMode)
         if (backgroundRemovalMode === 'chromakey') {
-          blob = await applyChromaKeyToBlob(blob, chromaKey)
+          formData.append('chromaKey', JSON.stringify(chromaKey))
         } else {
-          const { removeBackground: removeBg } = await import('@imgly/background-removal')
-          blob = await removeBg(blob)
-          blob = await applyAlphaStrengthToBlob(blob, backgroundRemovalStrength)
+          formData.append('strength', String(backgroundRemovalStrength))
         }
+        const response = await fetch('/api/remove-background-frame', { method: 'POST', body: formData })
+        if (!response.ok) {
+          const data = await response.json().catch(() => null)
+          throw new Error(data?.error || '배경 제거에 실패했어요')
+        }
+        blob = await response.blob()
       }
 
       const url = URL.createObjectURL(blob)
@@ -164,10 +182,62 @@ function EditorContent() {
     }
   }, [handleCaptureFrame, removeBackground, backgroundRemovalMode, backgroundRemovalStrength, chromaKey, currentTime])
 
-  const estimatedFrames = Math.min(
-    frameSettings.maxFrames,
-    Math.ceil((frameSettings.endTime - frameSettings.startTime) * frameSettings.fps)
-  )
+  // Once a preview exists, the frames the user has added/removed/duplicated
+  // there are what actually gets generated — not the raw fps*duration estimate.
+  const estimatedFrames = previewId
+    ? sequenceItems.length
+    : Math.min(
+        frameSettings.maxFrames,
+        Math.ceil((frameSettings.endTime - frameSettings.startTime) * frameSettings.fps)
+      )
+
+  const settingsKey = JSON.stringify({ cropArea, frameSettings, removeBackground, backgroundRemovalMode, backgroundRemovalStrength, chromaKey })
+  const isPreviewStale = previewId !== null && previewSettingsKeyRef.current !== settingsKey
+
+  const handleGeneratePreview = useCallback(async () => {
+    if (!videoId) return
+
+    setPreviewLoading(true)
+    setPreviewError(null)
+
+    try {
+      const response = await fetch('/api/preview', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          videoId,
+          crop: cropArea,
+          frameSettings,
+          removeBackground,
+          backgroundRemovalMode,
+          backgroundRemovalStrength,
+          chromaKey,
+        }),
+      })
+
+      const data = await response.json()
+
+      if (data.success) {
+        setPreviewId(data.previewId)
+        setFrameUrls(data.frameUrls)
+        setSequenceItems(data.frameUrls.map((_: string, i: number) => ({
+          id: crypto.randomUUID(),
+          frameIndex: i,
+          offsetX: 0,
+          offsetY: 0,
+        })))
+        previewSettingsKeyRef.current = settingsKey
+      } else {
+        setPreviewError(data.error || '미리보기 생성에 실패했어요')
+      }
+    } catch (err) {
+      setPreviewError('미리보기 생성에 실패했어요. 다시 시도해주세요.')
+    } finally {
+      setPreviewLoading(false)
+    }
+  }, [videoId, cropArea, frameSettings, removeBackground, backgroundRemovalMode, backgroundRemovalStrength, chromaKey, settingsKey])
 
   const handleProcess = async () => {
     if (!videoId) return
@@ -194,6 +264,10 @@ function EditorContent() {
             backgroundRemovalStrength,
             chromaKey,
           },
+          ...(previewId ? {
+            previewId,
+            frameSequence: sequenceItems.map(({ frameIndex, offsetX, offsetY }) => ({ frameIndex, offsetX, offsetY })),
+          } : {}),
         }),
       })
 
@@ -202,6 +276,9 @@ function EditorContent() {
       if (data.success) {
         setDownloadUrl(`/api/download/${data.downloadId}`)
         setProgress(100)
+        // Keep the preview (frames, order, offsets) around after generating —
+        // the server no longer deletes it, so it's still valid to look at,
+        // tweak further, and regenerate from.
       } else {
         setError(data.error || '처리에 실패했어요')
       }
@@ -295,7 +372,7 @@ function EditorContent() {
                   <Wand2 className="w-4 h-4" />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="start" className="w-[26rem]">
+              <PopoverContent align="start" className="w-auto max-w-[min(95vw,42rem)]">
                 <BackgroundRemoval
                   enabled={removeBackground}
                   onEnabledChange={setRemoveBackground}
@@ -340,6 +417,59 @@ function EditorContent() {
             endTime={frameSettings.endTime}
             onRangeChange={handleRangeChange}
           />
+
+          <div className="space-y-3 p-4 border rounded-lg bg-card">
+            <div className="flex items-center justify-between">
+              <h3 className="font-medium">스프라이트 미리보기</h3>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={handleGeneratePreview}
+                disabled={previewLoading}
+              >
+                {previewLoading ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    생성 중...
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-4 h-4 mr-2" />
+                    {previewId ? '미리보기 다시 생성' : '미리보기 생성'}
+                  </>
+                )}
+              </Button>
+            </div>
+
+            {previewError && (
+              <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-md">
+                <p className="text-sm text-destructive">{previewError}</p>
+              </div>
+            )}
+
+            {isPreviewStale && (
+              <div className="p-2 bg-yellow-500/10 border border-yellow-500/20 rounded-md">
+                <p className="text-xs text-yellow-700 dark:text-yellow-400">
+                  설정이 바뀌었어요. 최신 설정을 반영하려면 미리보기를 다시 생성해주세요.
+                </p>
+              </div>
+            )}
+
+            {previewId ? (
+              <SpritePreview
+                frameUrls={frameUrls}
+                items={sequenceItems}
+                onItemsChange={setSequenceItems}
+                fps={frameSettings.fps}
+              />
+            ) : (
+              !previewLoading && (
+                <p className="text-xs text-muted-foreground">
+                  미리보기를 생성하면 프레임을 드래그로 재배열하고 재생해볼 수 있어요. 이 순서대로 최종 결과물이 만들어져요.
+                </p>
+              )
+            )}
+          </div>
 
           {frameDownloadError && (
             <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-md">
