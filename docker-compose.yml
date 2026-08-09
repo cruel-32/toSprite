@@ -10,6 +10,7 @@ services:
       - UPLOAD_DIR=/tmp/uploads
       - OUTPUT_DIR=/tmp/output
       - MAX_FILE_SIZE=104857600  # 100MB
+      - UPLOAD_TTL_HOURS=24  # 업로드된 원본 동영상 보관 기간
     volumes:
       - upload_data:/tmp/uploads
       - output_data:/tmp/output
