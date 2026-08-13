@@ -12,6 +12,12 @@ services:
       - OUTPUT_DIR=/tmp/output
       - MAX_FILE_SIZE=104857600  # 100MB
       - WATCHPACK_POLLING=true
+      # `pnpm exec` refuses to silently purge/reinstall a stale node_modules
+      # (e.g. after a dependency is added on the host while the container's
+      # node_modules volume still has the old install) without an interactive
+      # TTY confirmation. CI=true is pnpm's own documented way to allow that
+      # purge+reinstall to proceed non-interactively instead of aborting.
+      - CI=true
     volumes:
       - .:/app
       - /app/node_modules
