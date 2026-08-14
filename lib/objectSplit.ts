@@ -123,6 +123,18 @@ function labelComponents(mask: Uint8Array, width: number, height: number): { lab
   return { labels, count: nextLabel }
 }
 
+/** Whether the image has any non-fully-opaque pixel. Formats without an
+ * alpha channel (e.g. a JPEG decoded onto a canvas) always come back fully
+ * opaque, which is the signal that background removal needs to run before
+ * trim/split can do anything useful. */
+export function hasTransparency(imageData: ImageData): boolean {
+  const { data } = imageData
+  for (let p = 3; p < data.length; p += 4) {
+    if (data[p] < 255) return true
+  }
+  return false
+}
+
 /** Bounding box of all non-transparent pixels, for trimming empty margins.
  * Returns null if the image has no opaque pixels at all. */
 export function findContentBounds(imageData: ImageData, alphaThreshold = DEFAULT_ALPHA_THRESHOLD): ObjectBounds | null {

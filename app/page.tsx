@@ -95,7 +95,7 @@ export default function HomePage() {
               PNG 오브젝트 분리 도구
             </h1>
             <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-              PNG를 업로드하면 배경을 지우고, 여백을 잘라내고, 이미지 안에 떨어져 있는
+              PNG, JPG, WebP 등 이미지를 업로드하면 배경을 지우고, 여백을 잘라내고, 이미지 안에 떨어져 있는
               오브젝트들을 자동으로 찾아 원하는 것만 개별 PNG로 받을 수 있어요.
             </p>
           </div>
@@ -109,9 +109,9 @@ export default function HomePage() {
                 <div className="w-10 h-10 rounded-full bg-primary text-primary-foreground flex items-center justify-center mx-auto mb-3 text-lg font-bold">
                   1
                 </div>
-                <h3 className="font-medium mb-1">PNG 업로드</h3>
+                <h3 className="font-medium mb-1">이미지 업로드</h3>
                 <p className="text-sm text-muted-foreground">
-                  배경이 불투명하다면 AI/크로마키로 먼저 지워주세요
+                  PNG, JPG 등 무엇이든 올리세요. 배경이 불투명하면 AI/크로마키로 지워드려요
                 </p>
               </div>
               <div className="text-center p-4">

@@ -11,7 +11,7 @@ import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import { DebouncedNumberInput } from '@/components/ui/debounced-number-input'
 import { formatFileSize, MAX_IMAGE_FILE_SIZE } from '@/lib/utils'
-import { findContentBounds, splitIntoObjects, type ObjectBounds } from '@/lib/objectSplit'
+import { findContentBounds, hasTransparency, splitIntoObjects, type ObjectBounds } from '@/lib/objectSplit'
 import type { ChromaKeySettings } from '@/lib/types'
 
 type BgRemovalMode = 'ai' | 'chromakey'
@@ -33,6 +33,7 @@ export function PngObjectSplitter() {
   const [fileName, setFileName] = useState<string | null>(null)
   const [fileSize, setFileSize] = useState<number | null>(null)
   const [imageSize, setImageSize] = useState<{ width: number; height: number } | null>(null)
+  const [imageHasTransparency, setImageHasTransparency] = useState<boolean | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const [bgRemovalOpen, setBgRemovalOpen] = useState(false)
@@ -63,6 +64,18 @@ export function PngObjectSplitter() {
     if (!bufferCanvasRef.current) bufferCanvasRef.current = document.createElement('canvas')
     return bufferCanvasRef.current
   }, [])
+
+  const refreshTransparencyCheck = useCallback((): boolean => {
+    const buffer = getBufferCanvas()
+    const ctx = buffer.getContext('2d')
+    if (!ctx || buffer.width === 0) {
+      setImageHasTransparency(null)
+      return false
+    }
+    const transparent = hasTransparency(ctx.getImageData(0, 0, buffer.width, buffer.height))
+    setImageHasTransparency(transparent)
+    return transparent
+  }, [getBufferCanvas])
 
   const syncPreview = useCallback(() => {
     const buffer = getBufferCanvas()
@@ -115,8 +128,8 @@ export function PngObjectSplitter() {
   }
 
   const loadFile = useCallback(async (file: File) => {
-    if (file.type !== 'image/png') {
-      setError('PNG 파일만 업로드할 수 있어요')
+    if (!file.type.startsWith('image/')) {
+      setError('이미지 파일만 업로드할 수 있어요')
       return
     }
     if (file.size > MAX_IMAGE_FILE_SIZE) {
@@ -137,10 +150,16 @@ export function PngObjectSplitter() {
       setFileSize(file.size)
       resetDerivedState()
       setImageSize({ width: buffer.width, height: buffer.height })
+
+      // Formats without an alpha channel (JPEG, etc.) always decode fully
+      // opaque, so background removal isn't optional for them - open that
+      // section by default instead of leaving the user to find it.
+      const transparent = refreshTransparencyCheck()
+      if (!transparent) setBgRemovalOpen(true)
     } catch {
-      setError('이미지를 불러오지 못했어요')
+      setError('이미지를 불러오지 못했어요. 지원하지 않는 형식일 수 있어요.')
     }
-  }, [getBufferCanvas])
+  }, [getBufferCanvas, refreshTransparencyCheck])
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault()
@@ -168,6 +187,7 @@ export function PngObjectSplitter() {
     setFileName(null)
     setFileSize(null)
     setImageSize(null)
+    setImageHasTransparency(null)
     setBgRemovalOpen(false)
     resetDerivedState()
   }
@@ -215,12 +235,13 @@ export function PngObjectSplitter() {
       setTrimmed(false)
       setObjects([])
       setImageSize({ width: buffer.width, height: buffer.height })
+      refreshTransparencyCheck()
     } catch (err) {
       setError(err instanceof Error ? err.message : '배경 제거에 실패했어요')
     } finally {
       setBgRemovalLoading(false)
     }
-  }, [getBufferCanvas, bgRemovalMode, bgRemovalStrength, chromaKey])
+  }, [getBufferCanvas, bgRemovalMode, bgRemovalStrength, chromaKey, refreshTransparencyCheck])
 
   const handleTrim = useCallback(() => {
     const buffer = getBufferCanvas()
@@ -300,7 +321,7 @@ export function PngObjectSplitter() {
     setObjects(prev => prev.map(o => ({ ...o, selected })))
   }
 
-  const baseName = (fileName || 'image').replace(/\.png$/i, '')
+  const baseName = (fileName || 'image').replace(/\.(png|jpe?g|webp|gif|bmp|avif)$/i, '')
 
   const cropToBlob = useCallback((bounds: ObjectBounds): Promise<Blob> => {
     const buffer = getBufferCanvas()
@@ -381,19 +402,19 @@ export function PngObjectSplitter() {
             <input
               id="png-file-input"
               type="file"
-              accept="image/png"
+              accept="image/*"
               className="hidden"
               onChange={handleFileSelect}
             />
             <Upload className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
             <p className="text-lg font-medium mb-2">
-              PNG를 여기로 드래그해서 놓아주세요
+              이미지를 여기로 드래그해서 놓아주세요
             </p>
             <p className="text-sm text-muted-foreground mb-4">
               또는 클릭해서 파일 선택
             </p>
             <p className="text-xs text-muted-foreground">
-              PNG만 지원 (최대 {formatFileSize(MAX_IMAGE_FILE_SIZE)})
+              PNG, JPG, WebP 등 지원 · 배경이 불투명해도 지워서 PNG로 받을 수 있어요 (최대 {formatFileSize(MAX_IMAGE_FILE_SIZE)})
             </p>
           </div>
         ) : (
@@ -431,7 +452,7 @@ export function PngObjectSplitter() {
             {/* Step 1: optional background removal */}
             <div className="space-y-3 border-t pt-4">
               <div className="flex items-center justify-between">
-                <h3 className="font-medium text-sm">1. 배경 제거 (선택)</h3>
+                <h3 className="font-medium text-sm">1. 배경 제거 {imageHasTransparency === false ? '(필요)' : '(선택)'}</h3>
                 <Button variant={bgRemovalOpen ? "default" : "outline"} size="sm" onClick={() => setBgRemovalOpen(v => !v)}>
                   {bgRemovalOpen ? "접기" : "펼치기"}
                 </Button>
@@ -440,7 +461,9 @@ export function PngObjectSplitter() {
               {bgRemovalOpen && (
                 <div className="space-y-3">
                   <p className="text-xs text-muted-foreground">
-                    이미 배경이 투명한 PNG라면 이 단계는 건너뛰고 바로 여백 잘라내기로 넘어가세요.
+                    {imageHasTransparency === false
+                      ? '이 이미지는 투명한 배경이 없어요 (JPG 등). 여백 잘라내기와 오브젝트 분리를 쓰려면 먼저 배경을 지워주세요.'
+                      : '이미 배경이 투명한 이미지라면 이 단계는 건너뛰고 바로 여백 잘라내기로 넘어가세요.'}
                   </p>
 
                   <div className="flex items-center gap-1 p-1 bg-muted rounded-lg">
@@ -564,7 +587,9 @@ export function PngObjectSplitter() {
             <div className="space-y-2 border-t pt-4">
               <h3 className="font-medium text-sm">2. 여백 잘라내기</h3>
               <p className="text-xs text-muted-foreground">
-                이미지 가장자리의 투명한 여백을 잘라내요.
+                {imageHasTransparency === false
+                  ? '아직 투명한 부분이 없어요. 1단계에서 배경을 먼저 지워주세요.'
+                  : '이미지 가장자리의 투명한 여백을 잘라내요.'}
               </p>
               <Button variant="outline" size="sm" onClick={handleTrim} disabled={trimming}>
                 {trimming ? (
