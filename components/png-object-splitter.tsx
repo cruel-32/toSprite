@@ -47,6 +47,11 @@ export function PngObjectSplitter() {
   const [trimmed, setTrimmed] = useState(false)
 
   const [gapTolerance, setGapTolerance] = useState(3)
+  // 0-100%, mapped to the 0-255 alpha scale. Defaults well above the trim
+  // threshold because splitting needs to reject anti-aliased seams between
+  // close-but-separate elements (see lib/objectSplit.ts) instead of just
+  // detecting any non-zero content like trim does.
+  const [alphaThresholdPct, setAlphaThresholdPct] = useState(50)
   const [splitting, setSplitting] = useState(false)
   const [objects, setObjects] = useState<DetectedObject[]>([])
   const [zipping, setZipping] = useState(false)
@@ -284,7 +289,12 @@ export function PngObjectSplitter() {
 
     try {
       const imageData = ctx.getImageData(0, 0, buffer.width, buffer.height)
-      const detected = splitIntoObjects(imageData, { gapTolerance })
+      const detected = splitIntoObjects(imageData, {
+        gapTolerance,
+        // Clamp below 255: alpha is never > 255, so a raw 100% setting would
+        // match nothing at all and silently produce zero objects.
+        alphaThreshold: Math.min(254, Math.round((alphaThresholdPct / 100) * 255)),
+      })
 
       if (detected.length === 0) {
         setObjects([])
@@ -312,7 +322,57 @@ export function PngObjectSplitter() {
     } finally {
       setSplitting(false)
     }
-  }, [getBufferCanvas, gapTolerance])
+  }, [getBufferCanvas, gapTolerance, alphaThresholdPct])
+
+  // Re-tightens one detected object's own bounding box to its actual visible
+  // content (same idea as the whole-image trim in step 2, just scoped to a
+  // single already-split object). Useful when a box came out looser than
+  // its content - e.g. from the default 1px padding, or from grouping under
+  // gapTolerance - independent of whatever alpha threshold was used to
+  // detect the objects in the first place.
+  const trimObjectBounds = useCallback((obj: DetectedObject): DetectedObject => {
+    const buffer = getBufferCanvas()
+    const crop = document.createElement('canvas')
+    crop.width = obj.bounds.width
+    crop.height = obj.bounds.height
+    const cctx = crop.getContext('2d')
+    if (!cctx) return obj
+    cctx.drawImage(
+      buffer,
+      obj.bounds.x, obj.bounds.y, obj.bounds.width, obj.bounds.height,
+      0, 0, obj.bounds.width, obj.bounds.height
+    )
+
+    const local = findContentBounds(cctx.getImageData(0, 0, crop.width, crop.height))
+    if (!local) return obj
+    if (local.x === 0 && local.y === 0 && local.width === obj.bounds.width && local.height === obj.bounds.height) {
+      return obj
+    }
+
+    const bounds: ObjectBounds = {
+      x: obj.bounds.x + local.x,
+      y: obj.bounds.y + local.y,
+      width: local.width,
+      height: local.height,
+    }
+    const thumb = document.createElement('canvas')
+    thumb.width = bounds.width
+    thumb.height = bounds.height
+    thumb.getContext('2d')?.drawImage(
+      buffer,
+      bounds.x, bounds.y, bounds.width, bounds.height,
+      0, 0, bounds.width, bounds.height
+    )
+    return { ...obj, bounds, thumbnailUrl: thumb.toDataURL('image/png') }
+  }, [getBufferCanvas])
+
+  const handleTrimObject = useCallback((id: string) => {
+    setObjects(prev => prev.map(o => (o.id === id ? trimObjectBounds(o) : o)))
+  }, [trimObjectBounds])
+
+  const handleTrimAllObjects = useCallback(() => {
+    setObjects(prev => prev.map(trimObjectBounds))
+  }, [trimObjectBounds])
 
   const toggleObject = (id: string) => {
     setObjects(prev => prev.map(o => (o.id === id ? { ...o, selected: !o.selected } : o)))
@@ -615,6 +675,24 @@ export function PngObjectSplitter() {
 
               <div className="space-y-2">
                 <div className="flex justify-between">
+                  <Label>불투명도 임계값</Label>
+                  <span className="text-sm font-medium">{alphaThresholdPct}%</span>
+                </div>
+                <Slider
+                  value={[alphaThresholdPct]}
+                  min={1}
+                  max={100}
+                  step={1}
+                  onValueChange={([value]) => setAlphaThresholdPct(value)}
+                />
+                <p className="text-xs text-muted-foreground">
+                  이 값보다 불투명한 픽셀만 오브젝트로 인식해요. 값을 낮추면 서로 떨어져 보이는 오브젝트가 자꾸 하나로 합쳐질 수 있어요 —
+                  가장자리의 흐릿한 번짐(안티에일리어싱) 때문에 완전히 투명하지 않은 픽셀이 다리처럼 이어주기 때문이에요. 그럴 땐 값을 높여보세요.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex justify-between">
                   <Label>인접 허용 거리</Label>
                   <span className="text-sm font-medium">{gapTolerance}px</span>
                 </div>
@@ -645,7 +723,11 @@ export function PngObjectSplitter() {
                     <p className="text-sm text-muted-foreground">
                       {objects.length}개 발견 · {selectedObjects.length}개 선택됨
                     </p>
-                    <div className="flex gap-2">
+                    <div className="flex gap-2 flex-wrap">
+                      <Button variant="outline" size="sm" onClick={handleTrimAllObjects} title="각 오브젝트의 여백을 개별적으로 잘라내요">
+                        <Scissors className="w-3.5 h-3.5 mr-1" />
+                        전체 트림
+                      </Button>
                       <Button variant="outline" size="sm" onClick={() => selectAll(true)}>전체 선택</Button>
                       <Button variant="outline" size="sm" onClick={() => selectAll(false)}>전체 해제</Button>
                     </div>
@@ -673,15 +755,26 @@ export function PngObjectSplitter() {
                         <p className="text-[10px] text-muted-foreground text-center">
                           {obj.bounds.width}×{obj.bounds.height}
                         </p>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="w-full h-7 text-xs"
-                          onClick={() => handleDownloadOne(obj, i)}
-                        >
-                          <Download className="w-3 h-3 mr-1" />
-                          다운로드
-                        </Button>
+                        <div className="flex gap-1">
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2 shrink-0"
+                            onClick={() => handleTrimObject(obj.id)}
+                            title="이 오브젝트만 여백 잘라내기"
+                          >
+                            <Scissors className="w-3 h-3" />
+                          </Button>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="flex-1 h-7 text-xs"
+                            onClick={() => handleDownloadOne(obj, i)}
+                          >
+                            <Download className="w-3 h-3 mr-1" />
+                            다운로드
+                          </Button>
+                        </div>
                       </div>
                     ))}
                   </div>

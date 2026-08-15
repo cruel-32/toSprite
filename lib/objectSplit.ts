@@ -27,6 +27,16 @@ export interface SplitOptions {
 }
 
 const DEFAULT_ALPHA_THRESHOLD = 10
+// Splitting needs a much stricter cutoff than trimming: two adjacent but
+// visually separate elements are often joined by a thin anti-aliased seam
+// where alpha never quite reaches 0 (e.g. dips to ~20/255 instead of 0
+// between two shapes drawn close together). A low threshold treats that
+// seam as opaque and bridges the two into one connected component before
+// gapTolerance's dilation even runs - so raising gapTolerance can't undo it,
+// since dilation only ever adds more bridging, never removes an existing
+// one. 128 (50%) rejects that kind of anti-aliasing bleed while still
+// keeping genuinely solid content.
+const DEFAULT_SPLIT_ALPHA_THRESHOLD = 128
 const DEFAULT_GAP_TOLERANCE = 3
 const DEFAULT_MIN_AREA = 9
 const DEFAULT_PADDING = 1
@@ -165,7 +175,7 @@ export function findContentBounds(imageData: ImageData, alphaThreshold = DEFAULT
  * order (top-to-bottom, then left-to-right). */
 export function splitIntoObjects(imageData: ImageData, options: SplitOptions = {}): ObjectBounds[] {
   const {
-    alphaThreshold = DEFAULT_ALPHA_THRESHOLD,
+    alphaThreshold = DEFAULT_SPLIT_ALPHA_THRESHOLD,
     gapTolerance = DEFAULT_GAP_TOLERANCE,
     minArea = DEFAULT_MIN_AREA,
     padding = DEFAULT_PADDING,
