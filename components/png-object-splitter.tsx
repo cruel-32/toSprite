@@ -3,13 +3,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { zipSync } from 'fflate'
 import {
-  Upload, Image as ImageIcon, X, Loader2, Scissors, Boxes, Download, Wand2,
+  Upload, Image as ImageIcon, X, Loader2, Scissors, Boxes, Download, Wand2, Pencil,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Label } from '@/components/ui/label'
 import { Slider } from '@/components/ui/slider'
 import { DebouncedNumberInput } from '@/components/ui/debounced-number-input'
+import { ObjectEditorModal, type ObjectEditResult } from '@/components/object-editor-modal'
 import { formatFileSize, MAX_IMAGE_FILE_SIZE } from '@/lib/utils'
 import { findContentBounds, hasTransparency, splitIntoObjects, type ObjectBounds } from '@/lib/objectSplit'
 import type { ChromaKeySettings } from '@/lib/types'
@@ -366,13 +367,71 @@ export function PngObjectSplitter() {
     return { ...obj, bounds, thumbnailUrl: thumb.toDataURL('image/png') }
   }, [getBufferCanvas])
 
-  const handleTrimObject = useCallback((id: string) => {
-    setObjects(prev => prev.map(o => (o.id === id ? trimObjectBounds(o) : o)))
-  }, [trimObjectBounds])
-
   const handleTrimAllObjects = useCallback(() => {
     setObjects(prev => prev.map(trimObjectBounds))
   }, [trimObjectBounds])
+
+  // Individual per-object editing: an eraser (for objects whose rectangular
+  // crop bled into a neighboring object) plus the same margin-trim used
+  // elsewhere, scoped to just this object's canvas.
+  const [editorSource, setEditorSource] = useState<{ obj: DetectedObject; canvas: HTMLCanvasElement } | null>(null)
+
+  const handleOpenEditor = useCallback((obj: DetectedObject) => {
+    const buffer = getBufferCanvas()
+    const canvas = document.createElement('canvas')
+    canvas.width = obj.bounds.width
+    canvas.height = obj.bounds.height
+    canvas.getContext('2d')?.drawImage(
+      buffer,
+      obj.bounds.x, obj.bounds.y, obj.bounds.width, obj.bounds.height,
+      0, 0, obj.bounds.width, obj.bounds.height
+    )
+    setEditorSource({ obj, canvas })
+  }, [getBufferCanvas])
+
+  // Commits the editor's result back into the shared buffer canvas so later
+  // downloads/zips (which always re-crop from the buffer, not the thumbnail)
+  // reflect the edit, then re-derives this object's bounds and thumbnail.
+  const handleApplyObjectEdit = useCallback((obj: DetectedObject, result: ObjectEditResult) => {
+    const buffer = getBufferCanvas()
+    const bctx = buffer.getContext('2d')
+    if (!bctx) return
+
+    // Clear the whole original footprint first: the edited canvas may be
+    // smaller (trimmed) or have holes (erased), so redrawing it alone could
+    // leave stale original pixels around/inside it.
+    bctx.clearRect(obj.bounds.x, obj.bounds.y, obj.bounds.width, obj.bounds.height)
+
+    const { canvas, offsetX, offsetY } = result
+    const resultCtx = canvas.width > 0 && canvas.height > 0 ? canvas.getContext('2d') : null
+    const contentBounds = resultCtx
+      ? findContentBounds(resultCtx.getImageData(0, 0, canvas.width, canvas.height))
+      : null
+
+    if (!contentBounds) {
+      // Erased down to nothing - drop the object rather than keep an empty one.
+      setObjects(prev => prev.filter(o => o.id !== obj.id))
+    } else {
+      const newBounds: ObjectBounds = {
+        x: obj.bounds.x + offsetX,
+        y: obj.bounds.y + offsetY,
+        width: canvas.width,
+        height: canvas.height,
+      }
+      bctx.drawImage(canvas, newBounds.x, newBounds.y)
+
+      const thumb = document.createElement('canvas')
+      thumb.width = newBounds.width
+      thumb.height = newBounds.height
+      thumb.getContext('2d')?.drawImage(canvas, 0, 0)
+
+      setObjects(prev => prev.map(o => (o.id === obj.id ? { ...o, bounds: newBounds, thumbnailUrl: thumb.toDataURL('image/png') } : o)))
+    }
+
+    syncPreview()
+    refreshTransparencyCheck()
+    setEditorSource(null)
+  }, [getBufferCanvas, syncPreview, refreshTransparencyCheck])
 
   const toggleObject = (id: string) => {
     setObjects(prev => prev.map(o => (o.id === id ? { ...o, selected: !o.selected } : o)))
@@ -442,6 +501,7 @@ export function PngObjectSplitter() {
   }, [selectedObjects, cropToBlob, baseName])
 
   return (
+    <>
     <Card className="w-full max-w-3xl mx-auto">
       <CardContent className="p-6">
         {!fileName ? (
@@ -760,10 +820,10 @@ export function PngObjectSplitter() {
                             variant="outline"
                             size="sm"
                             className="h-7 px-2 shrink-0"
-                            onClick={() => handleTrimObject(obj.id)}
-                            title="이 오브젝트만 여백 잘라내기"
+                            onClick={() => handleOpenEditor(obj)}
+                            title="이 오브젝트 편집하기 (지우개 · 배경 트림)"
                           >
-                            <Scissors className="w-3 h-3" />
+                            <Pencil className="w-3 h-3" />
                           </Button>
                           <Button
                             variant="outline"
@@ -798,5 +858,13 @@ export function PngObjectSplitter() {
         )}
       </CardContent>
     </Card>
+    {editorSource && (
+      <ObjectEditorModal
+        sourceCanvas={editorSource.canvas}
+        onCancel={() => setEditorSource(null)}
+        onApply={result => handleApplyObjectEdit(editorSource.obj, result)}
+      />
+    )}
+    </>
   )
 }
