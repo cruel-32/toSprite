@@ -5,6 +5,11 @@
 # support, so the whole image needs a glibc base.
 FROM node:24-slim AS builder
 
+# onnxruntime-node 1.17.3's Linux postinstall downloads an optional CUDA
+# archive that currently returns 404. This application uses its CPU runtime.
+ARG ONNXRUNTIME_NODE_INSTALL_CUDA=skip
+ENV npm_config_onnxruntime_node_install_cuda=${ONNXRUNTIME_NODE_INSTALL_CUDA}
+
 # Enable corepack for pnpm
 RUN corepack enable && corepack prepare pnpm@12.26.0 --activate
 
@@ -12,7 +17,7 @@ WORKDIR /app
 
 # Install dependencies
 COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile --onnxruntime-node-install-cuda=skip
+RUN pnpm install --frozen-lockfile
 
 # Copy source code
 COPY . .
@@ -27,6 +32,9 @@ RUN mkdir -p public && pnpm build
 # hot-reloads without rebuilding the image.
 FROM node:24-slim AS dev
 
+ARG ONNXRUNTIME_NODE_INSTALL_CUDA=skip
+ENV npm_config_onnxruntime_node_install_cuda=${ONNXRUNTIME_NODE_INSTALL_CUDA}
+
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
     zip \
@@ -38,7 +46,7 @@ RUN corepack enable && corepack prepare pnpm@12.26.0 --activate
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile --onnxruntime-node-install-cuda=skip
+RUN pnpm install --frozen-lockfile
 
 ENV NODE_ENV=development
 ENV UPLOAD_DIR=/tmp/uploads

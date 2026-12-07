@@ -21,7 +21,7 @@ jobs:
       - run: pnpm test:deploy && pnpm test:gif && pnpm test:mcp && pnpm test:mcp:http && pnpm test:mcp:ai
       - run: pnpm build && pnpm test:web
       - run: docker compose config --quiet
-      - run: docker build -t tosprite-verify .
+      - run: docker build --build-arg ONNXRUNTIME_NODE_INSTALL_CUDA=skip -t tosprite-verify .
       - run: docker run -d --name tosprite-mcp-verify -p 127.0.0.1:3004:3004 -e MCP_API_KEY -e MCP_PUBLIC_URL tosprite-verify pnpm mcp:http
       - name: Verify packaged remote MCP
         run: |
