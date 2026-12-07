@@ -41,7 +41,13 @@ const DEFAULT_GAP_TOLERANCE = 3
 const DEFAULT_MIN_AREA = 9
 const DEFAULT_PADDING = 1
 
-function buildOpacityMask(imageData: ImageData, alphaThreshold: number): Uint8Array {
+export interface PixelImage {
+  data: Uint8ClampedArray | Uint8Array
+  width: number
+  height: number
+}
+
+function buildOpacityMask(imageData: PixelImage, alphaThreshold: number): Uint8Array {
   const { data, width, height } = imageData
   const mask = new Uint8Array(width * height)
   for (let i = 0, p = 3; i < mask.length; i++, p += 4) {
@@ -137,7 +143,7 @@ function labelComponents(mask: Uint8Array, width: number, height: number): { lab
  * alpha channel (e.g. a JPEG decoded onto a canvas) always come back fully
  * opaque, which is the signal that background removal needs to run before
  * trim/split can do anything useful. */
-export function hasTransparency(imageData: ImageData): boolean {
+export function hasTransparency(imageData: PixelImage): boolean {
   const { data } = imageData
   for (let p = 3; p < data.length; p += 4) {
     if (data[p] < 255) return true
@@ -147,7 +153,7 @@ export function hasTransparency(imageData: ImageData): boolean {
 
 /** Bounding box of all non-transparent pixels, for trimming empty margins.
  * Returns null if the image has no opaque pixels at all. */
-export function findContentBounds(imageData: ImageData, alphaThreshold = DEFAULT_ALPHA_THRESHOLD): ObjectBounds | null {
+export function findContentBounds(imageData: PixelImage, alphaThreshold = DEFAULT_ALPHA_THRESHOLD): ObjectBounds | null {
   const { data, width, height } = imageData
   let minX = width, minY = height, maxX = -1, maxY = -1
 
@@ -173,7 +179,7 @@ export function findContentBounds(imageData: ImageData, alphaThreshold = DEFAULT
 
 /** Groups disjoint opaque regions into separate objects. Returned in reading
  * order (top-to-bottom, then left-to-right). */
-export function splitIntoObjects(imageData: ImageData, options: SplitOptions = {}): ObjectBounds[] {
+export function splitIntoObjects(imageData: PixelImage, options: SplitOptions = {}): ObjectBounds[] {
   const {
     alphaThreshold = DEFAULT_SPLIT_ALPHA_THRESHOLD,
     gapTolerance = DEFAULT_GAP_TOLERANCE,

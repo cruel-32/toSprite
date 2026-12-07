@@ -18,6 +18,9 @@ export default function RootLayout({
     <html lang="ko">
       <body className={inter.className}>
         <main className="min-h-screen bg-background">
+          <nav className="border-b px-6 py-3 text-right text-sm" aria-label="AI 도구">
+            <a href="/ai" className="underline">AI 연결 · Skill 다운로드</a>
+          </nav>
           {children}
         </main>
       </body>

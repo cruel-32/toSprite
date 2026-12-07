@@ -2,6 +2,14 @@
 
 A Next.js web application that converts video files to sprite sheets or individual frames.
 
+## AI / MCP integration
+
+The Docker deployment serves a remote MCP at `https://sprite.cloudish.cloud/mcp`
+and a downloadable Skill at `https://sprite.cloudish.cloud/ai`. AI clients upload
+assets, process them, and receive signed download links. See the
+[Docker deployment guide](docs/deployment.md) for the required API key and proxy
+setup before deploying. Local stdio remains available for development via `pnpm mcp`.
+
 ## Features
 
 - **Video Upload**: Drag & drop or click to upload videos up to 100MB

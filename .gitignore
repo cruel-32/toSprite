@@ -39,6 +39,9 @@ next-env.d.ts
 # Uploads (local development)
 /uploads
 /tmp
+/.tosprite-mcp
+/public/downloads
+/.env
 
 # pnpm
 .pnpm-store

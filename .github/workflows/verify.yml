@@ -1,0 +1,38 @@
+name: Verify web and remote MCP
+on: [pull_request, workflow_dispatch]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      MCP_API_KEY: ci-only-key-not-for-production-0123456789
+      MCP_PUBLIC_URL: http://127.0.0.1:3004
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg libgomp1
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:mcp && pnpm test:mcp:http && pnpm test:mcp:ai
+      - run: pnpm build && pnpm test:web
+      - run: docker compose config --quiet
+      - run: docker build -t tosprite-verify .
+      - run: docker run -d --name tosprite-mcp-verify -p 127.0.0.1:3004:3004 -e MCP_API_KEY -e MCP_PUBLIC_URL tosprite-verify pnpm mcp:http
+      - name: Verify packaged remote MCP
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3004/health; then break; fi
+            sleep 1
+          done
+          node tests/remote-smoke.mjs
+      - name: Container logs
+        if: always()
+        run: docker logs tosprite-mcp-verify || true
+      - name: Remove verification container
+        if: always()
+        run: docker rm -f tosprite-mcp-verify || true

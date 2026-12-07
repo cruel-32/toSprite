@@ -1,11 +1,14 @@
-import { exec } from 'child_process'
+import { execFile } from 'child_process'
 import { promisify } from 'util'
 import * as fs from 'fs/promises'
 import * as path from 'path'
 import { sharpenAlphaChannel } from './alpha'
+import { ffmpegPath, ffprobePath } from './media-binaries'
+import { zipSync } from 'fflate'
+import { pathToFileURL } from 'node:url'
 import type { ChromaKeySettings, CropArea, FrameExtractSettings, OutputOptions } from './types'
 
-const execAsync = promisify(exec)
+const execFileAsync = promisify(execFile)
 
 export interface VideoInfo {
   duration: number
@@ -29,7 +32,7 @@ export class BackgroundRemovalError extends Error {
 
 export async function checkFFmpegInstalled(): Promise<boolean> {
   try {
-    await execAsync('ffmpeg -version')
+    await execFileAsync(ffmpegPath(), ['-version'])
     return true
   } catch {
     return false
@@ -37,10 +40,8 @@ export async function checkFFmpegInstalled(): Promise<boolean> {
 }
 
 export async function getVideoInfo(inputPath: string): Promise<VideoInfo> {
-  const cmd = `ffprobe -v quiet -print_format json -show_format -show_streams "${inputPath}"`
-
   try {
-    const { stdout } = await execAsync(cmd)
+    const { stdout } = await execFileAsync(ffprobePath(), ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', inputPath], { timeout: 30_000 })
     const data = JSON.parse(stdout)
 
     const videoStream = data.streams?.find((s: { codec_type: string }) => s.codec_type === 'video')
@@ -51,8 +52,8 @@ export async function getVideoInfo(inputPath: string): Promise<VideoInfo> {
       height: videoStream?.height || 0,
     }
   } catch (error: unknown) {
-    const err = error as { stderr?: string }
-    if (err.stderr?.includes('command not found') || err.stderr?.includes('not recognized')) {
+    const err = error as { stderr?: string; code?: string }
+    if (err.code === 'ENOENT' || err.stderr?.includes('command not found') || err.stderr?.includes('not recognized')) {
       throw new FFmpegNotFoundError()
     }
     console.error('Error getting video info:', error)
@@ -129,10 +130,8 @@ export async function extractFrames(
 
   filters.push(`fps=${fps}`)
 
-  const cmd = `ffmpeg -y -i "${inputPath}" -vf "${filters.join(',')}" -frames:v ${maxFrames} "${outputPattern}"`
-
   try {
-    await execAsync(cmd, { maxBuffer: 100 * 1024 * 1024 })
+    await execFileAsync(ffmpegPath(), ['-y', '-i', inputPath, '-vf', filters.join(','), '-frames:v', String(maxFrames), outputPattern], { maxBuffer: 100 * 1024 * 1024, timeout: 600_000 })
 
     const files = await fs.readdir(outputDir)
     const frameFiles = files
@@ -168,10 +167,8 @@ export async function applyChromaKeyToImage(
   }
 
   const filters = buildChromaKeyFilters(chromaKey)
-  const cmd = `ffmpeg -y -i "${srcPath}" -vf "${filters.join(',')}" "${destPath}"`
-
   try {
-    await execAsync(cmd, { maxBuffer: 100 * 1024 * 1024 })
+    await execFileAsync(ffmpegPath(), ['-y', '-i', srcPath, '-vf', filters.join(','), destPath], { maxBuffer: 100 * 1024 * 1024, timeout: 600_000 })
   } catch (error: unknown) {
     const err = error as { stderr?: string }
     if (err.stderr?.includes('command not found') || err.stderr?.includes('not recognized')) {
@@ -190,7 +187,7 @@ export async function applyChromaKeyToImage(
  */
 export async function removeBackgroundFromFrames(framePaths: string[], strength = 0): Promise<void> {
   let removeBackground: typeof import('@imgly/background-removal-node').removeBackground
-  let sharp: typeof import('sharp')
+  let sharp: typeof import('sharp').default
 
   try {
     ;({ removeBackground } = await import('@imgly/background-removal-node'))
@@ -202,7 +199,13 @@ export async function removeBackgroundFromFrames(framePaths: string[], strength 
 
   for (const framePath of framePaths) {
     try {
-      const resultBlob = await removeBackground(framePath, {
+      // IMG.LY defaults to cwd-relative resources and parses strings as URLs.
+      // Explicit resource URLs and a Blob work with Windows paths and MCP hosts
+      // launched from a directory other than this repository.
+      const publicPath = pathToFileURL(path.dirname(require.resolve('@imgly/background-removal-node')) + path.sep).href
+      const source = new Blob([new Uint8Array(await fs.readFile(framePath))], { type: 'image/png' })
+      const resultBlob = await removeBackground(source, {
+        publicPath,
         model: 'small',
         output: { format: 'image/png' },
       })
@@ -292,17 +295,15 @@ export async function createSpriteSheet(
   const rows = spriteRows > 0 ? spriteRows : Math.ceil(totalFrames / spriteColumns)
 
   // Build ffmpeg command for sprite sheet
-  const qualityParam = imageFormat === 'jpg' ? `-q:v ${Math.floor((100 - quality) / 3)}` : ''
+  const qualityArgs = imageFormat === 'jpg' ? ['-q:v', String(Math.floor((100 - quality) / 3))] : []
   // Force an alpha-capable pixel format so transparent (background-removed) frames survive the tile filter
-  const pixFmtParam = imageFormat === 'png' ? '-pix_fmt rgba' : ''
+  const pixFmtArgs = imageFormat === 'png' ? ['-pix_fmt', 'rgba'] : []
 
   // Create sprite using tile filter
   const inputPattern = path.join(path.dirname(framePaths[0]), 'frame_%04d.png')
 
-  const cmd = `ffmpeg -y -i "${inputPattern}" -filter_complex "tile=${spriteColumns}x${rows}" ${pixFmtParam} ${qualityParam} "${outputPath}"`
-
   try {
-    await execAsync(cmd, { maxBuffer: 100 * 1024 * 1024 })
+    await execFileAsync(ffmpegPath(), ['-y', '-i', inputPattern, '-filter_complex', `tile=${spriteColumns}x${rows}`, ...pixFmtArgs, ...qualityArgs, '-frames:v', '1', outputPath], { maxBuffer: 100 * 1024 * 1024, timeout: 600_000 })
   } catch (error: unknown) {
     const err = error as { stderr?: string }
     if (err.stderr?.includes('command not found') || err.stderr?.includes('not recognized')) {
@@ -319,45 +320,15 @@ export async function createZipArchive(
   imageFormat: 'png' | 'jpg',
   quality: number
 ): Promise<void> {
-  const tempDir = path.dirname(outputPath)
-  const zipContentDir = path.join(tempDir, 'zip_content')
-
-  // Create directory for zip content
-  await fs.mkdir(zipContentDir, { recursive: true })
-
-  // Convert frames if needed (jpg) or copy (png)
+  const files: Record<string, Uint8Array> = {}
+  const sharp = (await import('sharp')).default
   for (let i = 0; i < framePaths.length; i++) {
-    const inputPath = framePaths[i]
     const outputFileName = `frame_${String(i + 1).padStart(4, '0')}.${imageFormat}`
-    const framePath = path.join(zipContentDir, outputFileName)
-
-    if (imageFormat === 'jpg') {
-      const qualityParam = Math.floor((100 - quality) / 3)
-      await execAsync(`ffmpeg -y -i "${inputPath}" -q:v ${qualityParam} "${framePath}"`)
-    } else {
-      await fs.copyFile(inputPath, framePath)
-    }
+    files[outputFileName] = imageFormat === 'jpg'
+      ? await sharp(framePaths[i]).flatten({ background: '#000000' }).jpeg({ quality: Math.max(1, Math.min(100, Math.round(quality))) }).toBuffer()
+      : await fs.readFile(framePaths[i])
   }
-
-  // Create zip archive
-  try {
-    await execAsync(`cd "${zipContentDir}" && zip -r "${outputPath}" .`)
-  } catch (error: unknown) {
-    const err = error as { stderr?: string }
-    if (err.stderr?.includes('command not found')) {
-      // Fallback: try using tar if zip is not available
-      try {
-        await execAsync(`cd "${zipContentDir}" && tar -cvf "${outputPath.replace('.zip', '.tar')}" .`)
-      } catch {
-        throw new Error('zip과 tar 명령을 모두 사용할 수 없어요')
-      }
-    } else {
-      throw error
-    }
-  }
-
-  // Clean up
-  await fs.rm(zipContentDir, { recursive: true, force: true })
+  await fs.writeFile(outputPath, zipSync(files))
 }
 
 export async function cleanupTempFiles(dir: string): Promise<void> {

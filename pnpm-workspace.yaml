@@ -1,4 +1,9 @@
 allowBuilds:
+  esbuild: true
   onnxruntime-node: true
   protobufjs: true
   sharp: true
+
+# Loading two libvips/GLib builds in one Windows process crashes AI inference.
+overrides:
+  '@imgly/background-removal-node>sharp': '^0.35.6'

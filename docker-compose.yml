@@ -22,6 +22,35 @@ services:
       retries: 3
       start_period: 40s
 
+  mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["pnpm", "mcp:http"]
+    init: true
+    ports:
+      - "127.0.0.1:${MCP_PORT:-3004}:3004"
+    environment:
+      NODE_ENV: production
+      MCP_PORT: "3004"
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-https://sprite.cloudish.cloud}
+      MCP_API_KEY: ${MCP_API_KEY:?Set MCP_API_KEY in .env (at least 32 random characters)}
+      MCP_DATA_DIR: /data
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      MCP_SESSION_TTL_HOURS: ${MCP_SESSION_TTL_HOURS:-24}
+      MCP_MAX_SESSIONS: ${MCP_MAX_SESSIONS:-8}
+    volumes:
+      - mcp_data:/data
+    restart: unless-stopped
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:3004/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
 volumes:
   upload_data:
   output_data:
+  mcp_data:
