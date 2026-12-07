@@ -12,7 +12,7 @@ WORKDIR /app
 
 # Install dependencies
 COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --onnxruntime-node-install-cuda=skip
 
 # Copy source code
 COPY . .
@@ -38,7 +38,7 @@ RUN corepack enable && corepack prepare pnpm@12.26.0 --activate
 WORKDIR /app
 
 COPY package.json pnpm-lock.yaml* pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile
+RUN pnpm install --frozen-lockfile --onnxruntime-node-install-cuda=skip
 
 ENV NODE_ENV=development
 ENV UPLOAD_DIR=/tmp/uploads
