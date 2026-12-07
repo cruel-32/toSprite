@@ -1,9 +1,14 @@
 name: Deploy to Home Server
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - master
+
+concurrency:
+  group: home-server-production
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -17,7 +22,12 @@ jobs:
           port: ${{ secrets.SSH_PORT }}
           key: ${{ secrets.SSH_KEY }}
           script_stop: true
+          command_timeout: 30m
           script: |
+            set -eu
             cd /home/cshee8508/toSprite
-            git pull origin master
-            docker compose up -d --build
+            git fetch origin master
+            deploy_script=$(mktemp)
+            trap 'rm -f "$deploy_script"' EXIT
+            git show '${{ github.sha }}:scripts/deploy.sh' > "$deploy_script"
+            bash "$deploy_script" "$PWD" '${{ github.sha }}'

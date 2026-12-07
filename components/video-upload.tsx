@@ -5,7 +5,8 @@ import { Upload, FileVideo, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
-import { formatFileSize, MAX_FILE_SIZE, ACCEPTED_VIDEO_TYPES } from '@/lib/utils'
+import { formatFileSize, MAX_FILE_SIZE } from '@/lib/utils'
+import { isTimelineFile } from '@/lib/media-formats'
 
 interface VideoUploadProps {
   onUploadComplete: (videoId: string) => void
@@ -19,8 +20,8 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
   const [error, setError] = useState<string | null>(null)
 
   const validateFile = (file: File): string | null => {
-    if (!ACCEPTED_VIDEO_TYPES.includes(file.type)) {
-      return '올바른 비디오 파일을 업로드해주세요 (MP4, WebM, OGG, MOV, AVI, MKV)'
+    if (!isTimelineFile(file.name, file.type)) {
+      return '동영상 또는 GIF 파일을 업로드해주세요 (MP4, WebM, OGG, MOV, AVI, MKV, GIF)'
     }
     if (file.size > MAX_FILE_SIZE) {
       return `파일 크기는 ${formatFileSize(MAX_FILE_SIZE)} 이하여야 해요`
@@ -84,7 +85,8 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
           if (xhr.status === 200) {
             resolve(JSON.parse(xhr.responseText))
           } else {
-            reject(new Error('업로드에 실패했어요'))
+            try { reject(new Error(JSON.parse(xhr.responseText).error || '업로드에 실패했어요')) }
+            catch { reject(new Error('업로드에 실패했어요')) }
           }
         })
         xhr.addEventListener('error', () => reject(new Error('업로드에 실패했어요')))
@@ -130,19 +132,19 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
             <input
               id="file-input"
               type="file"
-              accept="video/*"
+              accept="video/*,image/gif,.gif"
               className="hidden"
               onChange={handleFileSelect}
             />
             <Upload className="w-12 h-12 mx-auto mb-4 text-muted-foreground" />
             <p className="text-lg font-medium mb-2">
-              비디오를 여기로 드래그해서 놓아주세요
+              동영상 또는 GIF를 여기로 드래그해서 놓아주세요
             </p>
             <p className="text-sm text-muted-foreground mb-4">
               또는 클릭해서 파일 선택
             </p>
             <p className="text-xs text-muted-foreground">
-              MP4, WebM, OGG, MOV, AVI, MKV 지원 (최대 {formatFileSize(MAX_FILE_SIZE)})
+              MP4, WebM, OGG, MOV, AVI, MKV, GIF 지원 (최대 {formatFileSize(MAX_FILE_SIZE)})
             </p>
           </div>
         ) : (
@@ -166,7 +168,7 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
               <div className="space-y-2">
                 <Progress value={progress} />
                 <p className="text-sm text-center text-muted-foreground">
-                  업로드 중... {progress}%
+                  {progress === 100 ? '파일 분석 및 미리보기 준비 중...' : `업로드 중... ${progress}%`}
                 </p>
               </div>
             )}

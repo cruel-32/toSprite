@@ -7,6 +7,7 @@ import { extractFrames, getVideoInfo, applyChromaKeyToImage, removeBackgroundFro
 import { splitIntoObjects, hasTransparency, findContentBounds } from '../lib/objectSplit'
 import type { SplitOptions } from '../lib/objectSplit'
 import type { ChromaKeySettings, CropArea, FrameExtractSettings } from '../lib/types'
+import { TIMELINE_EXTENSIONS } from '../lib/media-formats'
 
 const MAX_PIXELS = 32_000_000
 const image = (file: string) => sharp(file, { limitInputPixels: MAX_PIXELS }).rotate()
@@ -28,7 +29,7 @@ export class SpriteService {
     if (!data.length || data.length > 100 * 1024 * 1024) throw new Error('Upload must contain 1 byte to 100 MB.')
     if (this.uploadCount >= 256 || this.uploadedBytes + data.length > 512 * 1024 * 1024) throw new Error('Session upload quota reached (256 files / 512 MB).')
     const ext = path.extname(filename).toLowerCase()
-    const kind = ['.png', '.jpg', '.jpeg', '.webp'].includes(ext) ? 'image' : ['.mp4', '.webm', '.ogg', '.mov', '.avi', '.mkv'].includes(ext) ? 'video' : null
+    const kind = ['.png', '.jpg', '.jpeg', '.webp'].includes(ext) ? 'image' : TIMELINE_EXTENSIONS.includes(ext) ? 'video' : null
     if (!kind) throw new Error('Unsupported image/video extension.')
     this.uploadCount++
     this.uploadedBytes += data.length
@@ -66,8 +67,8 @@ export class SpriteService {
     const stats = await stat(file)
     if (!stats.isFile() || stats.size > 100 * 1024 * 1024) throw new Error('Input must be a file no larger than 100 MB.')
     const ext = path.extname(file).toLowerCase()
-    const kind = ['.png', '.jpg', '.jpeg', '.webp'].includes(ext) ? 'image' : ['.mp4', '.webm', '.ogg', '.mov', '.avi', '.mkv'].includes(ext) ? 'video' : null
-    if (!kind) throw new Error('Supported: PNG, JPG, WebP, MP4, WebM, OGG, MOV, AVI, MKV.')
+    const kind = ['.png', '.jpg', '.jpeg', '.webp'].includes(ext) ? 'image' : TIMELINE_EXTENSIONS.includes(ext) ? 'video' : null
+    if (!kind) throw new Error('Supported: PNG, JPG, WebP, MP4, WebM, OGG, MOV, AVI, MKV, GIF.')
     const dest = await this.destination(ext)
     await copyFile(file, dest)
     return this.register(dest, kind)

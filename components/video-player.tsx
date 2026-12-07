@@ -330,7 +330,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     <div className="space-y-4">
       <div
         ref={containerRef}
-        className="relative bg-black rounded-lg overflow-hidden aspect-video"
+        className="relative bg-transparency-grid rounded-lg overflow-hidden aspect-video"
       >
         <video
           ref={videoRef}

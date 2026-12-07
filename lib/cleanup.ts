@@ -29,6 +29,7 @@ export async function cleanupExpiredUploads(now = Date.now()): Promise<void> {
       if (metadata.filepath) {
         await rm(metadata.filepath, { force: true })
       }
+      if (metadata.playbackPath) await rm(metadata.playbackPath, { force: true })
       await rm(metadataPath, { force: true })
     } catch (err) {
       console.error(`업로드 정리 실패 (${metadataFile}):`, err)

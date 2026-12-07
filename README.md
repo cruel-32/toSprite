@@ -13,6 +13,7 @@ setup before deploying. Local stdio remains available for development via `pnpm 
 ## Features
 
 - **Video Upload**: Drag & drop or click to upload videos up to 100MB
+- **Animated GIF**: Upload GIFs to the same editor, seek/crop their timeline, and export transparent frames or sprite sheets. Playback uses a WebM preview; extraction uses the original GIF.
 - **Video Editor**: Preview video with custom playbar controls
 - **Frame Navigation**: Step through frames one by one
 - **Crop Settings**: Optionally crop a specific region of the video

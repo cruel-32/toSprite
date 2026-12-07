@@ -61,6 +61,16 @@ export async function getVideoInfo(inputPath: string): Promise<VideoInfo> {
   }
 }
 
+/** Browser playback only. Extraction always uses the original GIF to retain
+ * its pixels, transparency, disposal behavior and variable frame delays. */
+export async function createGifPlayback(inputPath: string, outputPath: string): Promise<void> {
+  await execFileAsync(ffmpegPath(), [
+    '-y', '-ignore_loop', '1', '-i', inputPath, '-an',
+    '-c:v', 'libvpx-vp9', '-lossless', '1', '-pix_fmt', 'yuva420p',
+    '-auto-alt-ref', '0', '-fps_mode', 'vfr', outputPath,
+  ], { maxBuffer: 100 * 1024 * 1024, timeout: 600_000 })
+}
+
 /** Strictly validates a color string before it's interpolated into a shell command. */
 function sanitizeHexColor(input: string): string {
   const match = /^#?([0-9a-fA-F]{6})$/.exec(input.trim())
@@ -131,7 +141,8 @@ export async function extractFrames(
   filters.push(`fps=${fps}`)
 
   try {
-    await execFileAsync(ffmpegPath(), ['-y', '-i', inputPath, '-vf', filters.join(','), '-frames:v', String(maxFrames), outputPattern], { maxBuffer: 100 * 1024 * 1024, timeout: 600_000 })
+    const inputOptions = path.extname(inputPath).toLowerCase() === '.gif' ? ['-ignore_loop', '1'] : []
+    await execFileAsync(ffmpegPath(), ['-y', ...inputOptions, '-i', inputPath, '-vf', filters.join(','), '-frames:v', String(maxFrames), outputPattern], { maxBuffer: 100 * 1024 * 1024, timeout: 600_000 })
 
     const files = await fs.readdir(outputDir)
     const frameFiles = files

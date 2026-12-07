@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import sharp from 'sharp'
 import { unzipSync } from 'fflate'
+import { animatedGifFixture } from './gif-fixture.mjs'
 
 await mkdir('tmp', { recursive: true })
 const root = await mkdtemp(path.resolve('tmp', 'web-smoke-'))
@@ -70,7 +71,40 @@ try {
     if (format === 'zip') assert.equal(Object.keys(unzipSync(download)).length, 2)
     else assert.equal((await sharp(download).metadata()).width, 64)
   }
-  console.log('Web production smoke passed: HTML/CSS, Skill ZIP/source, editor, upload, preview, sprite and ZIP downloads.')
+  const gifForm = new FormData()
+  gifForm.set('video', new Blob([await animatedGifFixture()], { type: 'image/gif' }), 'animation.GIF')
+  const gif = await (await request('/api/upload', { method: 'POST', body: gifForm })).json()
+  assert.equal(gif.success, true)
+  assert.ok(Math.abs(gif.duration - 0.4) < 0.02)
+  const playback = await request(gif.videoUrl)
+  assert.equal(playback.headers.get('content-type'), 'video/webm')
+  const playbackBytes = Buffer.from(await playback.arrayBuffer())
+  assert.ok(playbackBytes.length > 0)
+  const seek = await request(gif.videoUrl, { headers: { Range: 'bytes=0-31' } })
+  assert.equal(seek.status, 206)
+  assert.deepEqual(Buffer.from(await seek.arrayBuffer()), playbackBytes.subarray(0, 32))
+  const gifBody = { videoId: gif.videoId, frameSettings: { startTime: 0, endTime: 0.4, fps: 10, maxFrames: 10 }, ...options }
+  const gifPreview = await post('/api/preview', gifBody)
+  assert.equal(gifPreview.frameCount, 4)
+  for (const frameUrl of gifPreview.frameUrls) {
+    const frame = await (await request(frameUrl)).arrayBuffer()
+    const pixels = await sharp(Buffer.from(frame)).ensureAlpha().raw().toBuffer()
+    assert.equal(pixels[3], 0, 'GIF transparency must survive preview extraction')
+  }
+  for (const format of ['sprite', 'zip']) {
+    const result = await post('/api/process', { ...gifBody, crop: { x: 0, y: 0, width: 12, height: 12 }, outputOptions: { ...options, format, spriteColumns: 2, spriteRows: 0, imageFormat: 'png', quality: 90 } })
+    assert.equal(result.frameCount, 4)
+    const bytes = Buffer.from(await (await request(`/api/download/${result.downloadId}`)).arrayBuffer())
+    const image = format === 'sprite' ? bytes : unzipSync(bytes)['frame_0001.png']
+    const metadata = await sharp(image).metadata()
+    assert.equal(metadata.width, format === 'sprite' ? 24 : 12)
+    assert.equal((await sharp(image).ensureAlpha().raw().toBuffer())[3], 0)
+  }
+  const invalidGif = new FormData()
+  invalidGif.set('video', new Blob(['invalid gif'], { type: 'image/gif' }), 'broken.gif')
+  const invalidResponse = await fetch(base + '/api/upload', { method: 'POST', body: invalidGif })
+  assert.equal((await invalidResponse.json()).success, false)
+  console.log('Web production smoke passed: HTML/CSS, Skill downloads, video/GIF upload, seek, alpha, crop, sprite and ZIP downloads.')
 } catch (error) {
   console.error(logs)
   throw error

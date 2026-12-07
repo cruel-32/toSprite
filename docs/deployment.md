@@ -28,7 +28,17 @@ MCP_MAX_SESSIONS=8
 MCP_SESSION_TTL_HOURS=24
 ```
 
-키가 없으면 Compose가 명시적인 오류로 중단하고, 32자 미만이면 MCP 프로세스가 시작되지 않습니다. 기존 자동 배포 워크플로가 `docker compose up`을 호출하므로 **변경사항을 서버에 반영하기 전에 `.env`를 준비**해야 합니다.
+키가 없으면 Compose가 명시적인 오류로 중단하고, 32자 미만이면 MCP 프로세스가 시작되지 않습니다. **변경사항을 서버에 반영하기 전에 `.env`를 준비**해야 합니다.
+
+## GitHub Actions 배포와 서버 수정사항
+
+자동 배포는 서버 작업 폴더에서 `git pull`을 실행하지 않습니다. `git fetch`로 가져온 **해당 Actions 실행의 커밋 SHA**를 `git archive`로 별도 릴리스 디렉터리(`/home/cshee8508/tosprite-releases/<SHA>.*`)에 풀고 빌드합니다. 서버의 수정된 Dockerfile, 소스, lockfile, 미추적 파일은 그대로 보존됩니다. 서버 전용 수정사항을 새 배포에 적용하려면 저장소에 검토·반영해야 하며 자동으로 덮어 섞지 않습니다.
+
+환경 설정은 기존 `/home/cshee8508/toSprite/.env`에서 읽고, Compose 프로젝트 이름은 기존 작업 폴더 이름을 소문자로 바꾼 `tosprite`로 유지하여 기존 볼륨을 재사용합니다. 원래 다른 `COMPOSE_PROJECT_NAME`으로 배포했다면 배포 셸에 같은 값을 지정하세요. `docker compose ls`로 기존 이름을 확인할 수 있습니다.
+
+빌드에 실패하면 실행 중 컨테이너를 교체하지 않습니다. 기동 후 healthcheck까지 성공하면 `tosprite-releases/current` 링크를 갱신합니다. 기동 단계 실패 시 자동 롤백은 하지 않으며 이전 릴리스는 남겨 둡니다. 필요하면 이전 릴리스 경로와 동일한 `--project-name tosprite --env-file /home/cshee8508/toSprite/.env`를 지정하여 Compose를 실행하세요. 릴리스 디렉터리는 자동 삭제하지 않습니다.
+
+지금 보고된 merge 오류는 수정된 워크플로가 포함된 **새 커밋을 push**하면 새 절차로 배포됩니다. 예전 실패한 커밋의 Actions를 다시 실행하면 예전 `git pull` 절차가 사용되므로 해결되지 않습니다. `git reset --hard`나 `git clean`은 필요하지 않습니다.
 
 기존 `sprite.cloudish.cloud` HTTPS 서버 설정에 [Nginx 경로 예제](../deploy/nginx-mcp.conf)를 추가합니다. 기존 TLS 설정과 `/`의 웹 프록시는 유지하세요. 이 예제는 호스트에서 실행하는 Nginx 기준이며 MCP 포트는 localhost에만 바인딩됩니다. 프록시가 컨테이너라면 같은 Docker 네트워크에 연결하고 upstream을 `http://mcp:3004`로 바꾸세요.
 
@@ -84,6 +94,8 @@ curl --request POST 'https://sprite.cloudish.cloud/mcp/uploads' \
 ```
 
 한글 파일명은 `X-Filename`에 UTF-8 URL 인코딩해서 보냅니다. 다른 세션으로 업로드하면 원래 세션에서 사용할 수 없습니다. HTTP 업로드 응답과 일반 도구 응답은 `{ "result": ... }`이며, `get_job` 성공 결과는 `result.result`에 있습니다.
+
+GIF도 업로드 가능하며 `kind: video`로 반환합니다. `extract_frames`로 시간 구간·FPS·크롭을 지정하면 원본 GIF의 한 주기에서 투명 PNG를 추출합니다. 웹 편집기는 재생·탐색용 WebM을 만들지만 실제 프레임 추출은 원본 GIF에서 수행합니다.
 
 출력에는 컨테이너 경로 대신 `downloadUrl`과 `manifestUrl`이 포함됩니다. 링크는 15분 유효하고 API 키 없이 다운로드되므로 개인 접근 링크로 취급하세요. `inspect_asset` 또는 완료된 작업의 `get_job`을 다시 호출하면 갱신됩니다. ZIP에는 PNG 프레임과 manifest.json이 포함됩니다.
 

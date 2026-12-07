@@ -24,7 +24,7 @@ export default function HomePage() {
           onClick={() => setTab('video')}
         >
           <FileVideo className="w-4 h-4" />
-          비디오 → 스프라이트
+          동영상·GIF → 스프라이트
         </button>
         <button
           className={`flex-1 flex items-center justify-center gap-2 text-sm py-2 rounded-md transition-colors ${tab === 'png' ? 'bg-background shadow font-medium' : 'text-muted-foreground'}`}
@@ -42,10 +42,10 @@ export default function HomePage() {
               <FileVideo className="w-8 h-8 text-primary" />
             </div>
             <h1 className="text-4xl font-bold tracking-tight mb-4">
-              비디오 → 스프라이트 변환기
+              동영상·GIF → 스프라이트 변환기
             </h1>
             <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-              비디오를 업로드하면 스프라이트 시트나 개별 프레임으로 변환해드려요.
+              동영상이나 GIF를 업로드하면 스프라이트 시트나 개별 프레임으로 변환해드려요.
               게임 개발, 애니메이션, 웹 그래픽 작업에 딱이에요.
             </p>
           </div>
@@ -59,9 +59,9 @@ export default function HomePage() {
                 <div className="w-10 h-10 rounded-full bg-primary text-primary-foreground flex items-center justify-center mx-auto mb-3 text-lg font-bold">
                   1
                 </div>
-                <h3 className="font-medium mb-1">비디오 업로드</h3>
+                <h3 className="font-medium mb-1">동영상·GIF 업로드</h3>
                 <p className="text-sm text-muted-foreground">
-                  비디오 파일을 업로드하세요 (최대 100MB)
+                  동영상 또는 GIF 파일을 업로드하세요 (최대 100MB)
                 </p>
               </div>
               <div className="text-center p-4">

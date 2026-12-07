@@ -45,7 +45,7 @@ export function createServer(service: SpriteService, remote?: { uploadUrl: strin
     inputSchema: { path: z.string().min(1).describe('Absolute path or path relative to TOSPRITE_INPUT_ROOT.') }, annotations,
   }, ({ path }) => result(() => service.inspect(path)))
   server.registerTool('extract_frames', {
-    description: 'Queue PNG frame extraction from a video. Times are seconds; FPS is sampling rate. Use a short preview range first. Returns jobId; get_job yields ordered image assets.',
+    description: 'Queue PNG frame extraction from a video or animated GIF (GIF uploads have kind video). Times are seconds; FPS is sampling rate. GIF looping is ignored; source transparency is preserved. Use a short preview range first. Returns jobId; get_job yields ordered image assets.',
     inputSchema: { assetId: id, startTime: z.number().min(0), endTime: z.number().positive(), fps: z.number().min(0.1).max(60).default(12), maxFrames: int(1, 256).default(48), crop: crop.optional() }, annotations,
   }, ({ assetId, crop, ...settings }) => result(() => {
     service.asset(assetId, 'video')

@@ -11,7 +11,7 @@ The MCP runs on a remote Docker server, so client filesystem paths are inaccessi
 
 Use returned asset IDs, never server paths. `inspect_asset` accepts an asset ID, reports dimensions/duration/transparency, and renews signed download URLs. Sessions are isolated and expire after 24 hours of inactivity by default, on explicit termination, or server restart. Handles cannot be recovered afterward. Download required outputs before ending the session.
 
-For video, inspect duration and dimensions, then use `extract_frames` with the requested time range, FPS and crop. Start with a small representative range when settings are uncertain. Frame count is capped at 256 per call; divide longer sequences if needed.
+For video or animated GIF, inspect duration and dimensions, then use `extract_frames` with the requested time range, FPS and crop. GIF uploads are classified as `video`; process their timeline rather than treating them as a single still image. Extraction reads one animation cycle and preserves source transparency. Start with a small representative range when settings are uncertain. Frame count is capped at 256 per call; divide longer sequences if needed.
 
 Processing tools return `result.jobId`. Poll `get_job` about once a second until `result.status` becomes `succeeded` or `failed`; a queued response is not a completed artifact. On success, processing output is under `result.result`; use its `frames` or `objects` IDs next. On failure, address the reported cause rather than repeating unchanged calls.
 

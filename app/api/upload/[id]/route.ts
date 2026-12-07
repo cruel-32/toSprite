@@ -23,17 +23,18 @@ export async function GET(
     const metadataContent = await readFile(metadataPath, 'utf-8')
     const metadata = JSON.parse(metadataContent)
 
-    if (!existsSync(metadata.filepath)) {
+    const playbackPath = metadata.playbackPath || metadata.filepath
+    if (!existsSync(playbackPath)) {
       return NextResponse.json(
         { error: '비디오 파일을 찾을 수 없어요' },
         { status: 404 }
       )
     }
 
-    const videoBuffer = await readFile(metadata.filepath)
+    const videoBuffer = await readFile(playbackPath)
 
     // Determine content type based on file extension
-    const ext = path.extname(metadata.filepath).toLowerCase()
+    const ext = path.extname(playbackPath).toLowerCase()
     const contentTypes: Record<string, string> = {
       '.mp4': 'video/mp4',
       '.webm': 'video/webm',
@@ -44,14 +45,25 @@ export async function GET(
     }
     const contentType = contentTypes[ext] || 'video/mp4'
 
-    return new NextResponse(videoBuffer, {
-      headers: {
+    const headers: Record<string, string> = {
         'Content-Type': contentType,
         'Content-Length': videoBuffer.length.toString(),
         'Accept-Ranges': 'bytes',
         'Cache-Control': 'public, max-age=3600'
+    }
+    const range = request.headers.get('range')
+    if (range) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(range)
+      const start = match?.[1] ? Number(match[1]) : match?.[2] ? Math.max(0, videoBuffer.length - Number(match[2])) : NaN
+      const end = match?.[1] && match[2] ? Math.min(Number(match[2]), videoBuffer.length - 1) : videoBuffer.length - 1
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || start >= videoBuffer.length) {
+        return new NextResponse(null, { status: 416, headers: { 'Content-Range': `bytes */${videoBuffer.length}` } })
       }
-    })
+      headers['Content-Range'] = `bytes ${start}-${end}/${videoBuffer.length}`
+      headers['Content-Length'] = String(end - start + 1)
+      return new NextResponse(new Uint8Array(videoBuffer.subarray(start, end + 1)), { status: 206, headers })
+    }
+    return new NextResponse(new Uint8Array(videoBuffer), { headers })
   } catch (error) {
     console.error('Error serving video:', error)
     return NextResponse.json(

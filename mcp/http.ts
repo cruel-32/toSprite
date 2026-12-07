@@ -122,7 +122,7 @@ export async function createRemoteApp(config: HttpConfig) {
         const asset = session.service.asset(assetId)
         const file = kind === 'manifest' ? `${asset.path}.json` : asset.path
         session.touched = Date.now()
-        const mime: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.zip': 'application/zip' }
+        const mime: Record<string, string> = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.zip': 'application/zip' }
         res.setHeader('Content-Type', kind === 'manifest' ? 'application/json' : mime[path.extname(asset.path)] || 'application/octet-stream')
         res.setHeader('Cache-Control', 'private, no-store')
         res.setHeader('Content-Disposition', `attachment; filename="${assetId}${kind === 'manifest' ? '.json' : path.extname(asset.path)}"`)

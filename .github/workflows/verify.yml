@@ -18,7 +18,7 @@ jobs:
           cache: pnpm
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg libgomp1
       - run: pnpm install --frozen-lockfile
-      - run: pnpm test:mcp && pnpm test:mcp:http && pnpm test:mcp:ai
+      - run: pnpm test:deploy && pnpm test:gif && pnpm test:mcp && pnpm test:mcp:http && pnpm test:mcp:ai
       - run: pnpm build && pnpm test:web
       - run: docker compose config --quiet
       - run: docker build -t tosprite-verify .
