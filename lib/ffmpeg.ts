@@ -198,7 +198,7 @@ export async function applyChromaKeyToImage(
  */
 export async function removeBackgroundFromFrames(framePaths: string[], strength = 0): Promise<void> {
   let removeBackground: typeof import('@imgly/background-removal-node').removeBackground
-  let sharp: typeof import('sharp').default
+  let sharp: typeof import('sharp')['default']
 
   try {
     ;({ removeBackground } = await import('@imgly/background-removal-node'))
