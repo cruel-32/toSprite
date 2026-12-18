@@ -13,8 +13,17 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { ArrowLeft, Camera, Crop, Download, Film, Loader2, RefreshCw, Sparkles, Timer, Wand2 } from 'lucide-react'
-import type { ChromaKeySettings, CropArea, FrameExtractSettings } from '@/lib/types'
+import { formatTime } from '@/lib/utils'
+import type { ChromaKeySettings, CropArea, FrameExtractSettings, TrimVideoFormat } from '@/lib/types'
 
 function EditorContent() {
   const searchParams = useSearchParams()
@@ -71,6 +80,8 @@ function EditorContent() {
   const [downloadingFrame, setDownloadingFrame] = useState(false)
   const [frameDownloadError, setFrameDownloadError] = useState<string | null>(null)
   const [sourceFormat, setSourceFormat] = useState<'video' | 'gif' | null>(null)
+  const [trimFormat, setTrimFormat] = useState<TrimVideoFormat>('mp4')
+  const [trimPopoverOpen, setTrimPopoverOpen] = useState(false)
   const [downloadingVideo, setDownloadingVideo] = useState(false)
   const [videoDownloadError, setVideoDownloadError] = useState<string | null>(null)
 
@@ -225,6 +236,7 @@ function EditorContent() {
           videoId,
           startTime: frameSettings.startTime,
           endTime: frameSettings.endTime,
+          format: trimFormat,
         }),
       })
 
@@ -237,15 +249,16 @@ function EditorContent() {
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = `video-${frameSettings.startTime.toFixed(2)}s-${frameSettings.endTime.toFixed(2)}s.mp4`
+      link.download = `video-${frameSettings.startTime.toFixed(2)}s-${frameSettings.endTime.toFixed(2)}s.${trimFormat}`
       link.click()
       URL.revokeObjectURL(url)
+      setTrimPopoverOpen(false)
     } catch (err) {
       setVideoDownloadError(err instanceof Error ? err.message : '비디오 구간 다운로드에 실패했어요')
     } finally {
       setDownloadingVideo(false)
     }
-  }, [videoId, frameSettings.startTime, frameSettings.endTime])
+  }, [videoId, frameSettings.startTime, frameSettings.endTime, trimFormat])
 
   // Once a preview exists, the frames the user has added/removed/duplicated
   // there are what actually gets generated — not the raw fps*duration estimate.
@@ -469,20 +482,74 @@ function EditorContent() {
             </Button>
 
             {sourceFormat === 'video' && (
-              <Button
-                variant="outline"
-                size="icon"
-                title="현재 기간 비디오 다운로드"
-                aria-label="현재 기간 비디오 다운로드"
-                onClick={handleDownloadTrimmedVideo}
-                disabled={downloadingVideo || duration <= 0 || frameSettings.endTime <= frameSettings.startTime}
-              >
-                {downloadingVideo ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Film className="w-4 h-4" />
-                )}
-              </Button>
+              <Popover open={trimPopoverOpen} onOpenChange={setTrimPopoverOpen}>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="outline"
+                    size="icon"
+                    title="현재 기간 비디오 다운로드"
+                    aria-label="현재 기간 비디오 다운로드"
+                    disabled={downloadingVideo}
+                  >
+                    {downloadingVideo ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Film className="w-4 h-4" />
+                    )}
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="start" className="w-72 space-y-3">
+                  <div className="space-y-1">
+                    <h3 className="font-medium text-sm">현재 기간 비디오 다운로드</h3>
+                    <p className="text-xs text-muted-foreground">
+                      구간: {formatTime(frameSettings.startTime)} ~ {formatTime(frameSettings.endTime)} ({formatTime(Math.max(0, frameSettings.endTime - frameSettings.startTime))})
+                    </p>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="trim-video-format">출력 포맷</Label>
+                    <Select
+                      value={trimFormat}
+                      onValueChange={(value) => setTrimFormat(value as TrimVideoFormat)}
+                      disabled={downloadingVideo}
+                    >
+                      <SelectTrigger id="trim-video-format">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="mp4">MP4 (기본 · 높은 호환성)</SelectItem>
+                        <SelectItem value="webm">WebM (웹 최적화 · 작은 용량)</SelectItem>
+                        <SelectItem value="mov">MOV (macOS · 편집 프로그램)</SelectItem>
+                        <SelectItem value="gif">GIF (움직이는 이미지)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {videoDownloadError && (
+                    <div className="p-2 bg-destructive/10 border border-destructive/20 rounded-md">
+                      <p className="text-xs text-destructive">{videoDownloadError}</p>
+                    </div>
+                  )}
+
+                  <Button
+                    className="w-full"
+                    onClick={handleDownloadTrimmedVideo}
+                    disabled={downloadingVideo || duration <= 0 || frameSettings.endTime <= frameSettings.startTime}
+                  >
+                    {downloadingVideo ? (
+                      <>
+                        <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                        변환 중...
+                      </>
+                    ) : (
+                      <>
+                        <Download className="w-4 h-4 mr-2" />
+                        {trimFormat.toUpperCase()} 다운로드
+                      </>
+                    )}
+                  </Button>
+                </PopoverContent>
+              </Popover>
             )}
           </div>
 

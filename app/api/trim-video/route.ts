@@ -4,9 +4,21 @@ import { existsSync } from 'fs'
 import path from 'path'
 import { v4 as uuidv4 } from 'uuid'
 import { trimVideo, checkFFmpegInstalled, FFmpegNotFoundError } from '@/lib/ffmpeg'
+import type { TrimVideoFormat } from '@/lib/types'
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || '/tmp/uploads'
 const TRIM_VIDEO_DIR = process.env.TRIM_VIDEO_DIR || '/tmp/trim-video'
+
+const CONTENT_TYPES: Record<TrimVideoFormat, string> = {
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mov: 'video/quicktime',
+  gif: 'image/gif',
+}
+
+function isTrimVideoFormat(value: unknown): value is TrimVideoFormat {
+  return value === 'mp4' || value === 'webm' || value === 'mov' || value === 'gif'
+}
 
 export async function POST(request: NextRequest) {
   let tempDir: string | null = null
@@ -27,6 +39,14 @@ export async function POST(request: NextRequest) {
     const videoId = typeof body?.videoId === 'string' ? body.videoId : ''
     const startTime = Number(body?.startTime)
     const endTime = Number(body?.endTime)
+    const format: TrimVideoFormat = body?.format === undefined ? 'mp4' : body.format
+
+    if (!isTrimVideoFormat(format)) {
+      return NextResponse.json(
+        { success: false, error: '지원하지 않는 출력 포맷이에요. (mp4, webm, mov, gif)' },
+        { status: 400 }
+      )
+    }
 
     if (!videoId || !/^[a-zA-Z0-9-]+$/.test(videoId)) {
       return NextResponse.json(
@@ -82,16 +102,16 @@ export async function POST(request: NextRequest) {
     tempDir = path.join(TRIM_VIDEO_DIR, id)
     await mkdir(tempDir, { recursive: true })
 
-    const outputPath = path.join(tempDir, 'trimmed.mp4')
-    await trimVideo(metadata.filepath, outputPath, startTime, clampedEndTime)
+    const outputPath = path.join(tempDir, `trimmed.${format}`)
+    await trimVideo(metadata.filepath, outputPath, startTime, clampedEndTime, format)
 
     const buffer = await readFile(outputPath)
-    const filename = `video-${startTime.toFixed(2)}s-${clampedEndTime.toFixed(2)}s.mp4`
+    const filename = `video-${startTime.toFixed(2)}s-${clampedEndTime.toFixed(2)}s.${format}`
 
     return new NextResponse(new Uint8Array(buffer), {
       status: 200,
       headers: {
-        'Content-Type': 'video/mp4',
+        'Content-Type': CONTENT_TYPES[format],
         'Content-Length': buffer.length.toString(),
         'Content-Disposition': `attachment; filename="${filename}"`,
       },

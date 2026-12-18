@@ -1,3 +1,5 @@
+export type TrimVideoFormat = 'mp4' | 'webm' | 'mov' | 'gif';
+
 export interface CropArea {
   x: number;
   y: number;

@@ -59,17 +59,25 @@ try {
   assert.equal(uploaded.width, 32)
   const videoHead = await request(`/api/upload/${uploaded.videoId}`, { method: 'HEAD' })
   assert.equal(videoHead.headers.get('x-source-format'), 'video')
-  const trimmedRes = await request('/api/trim-video', {
+  for (const [format, expectedMime] of [['mp4', 'video/mp4'], ['webm', 'video/webm'], ['mov', 'video/quicktime'], ['gif', 'image/gif']]) {
+    const trimmedRes = await request('/api/trim-video', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ videoId: uploaded.videoId, startTime: 0.25, endTime: 0.75, format }),
+    })
+    assert.equal(trimmedRes.headers.get('content-type'), expectedMime)
+    const trimmedPath = path.join(root, `trimmed.${format}`)
+    await writeFile(trimmedPath, Buffer.from(await trimmedRes.arrayBuffer()))
+    const { stdout: trimmedProbe } = await promisify(execFile)(process.env.FFPROBE_PATH || 'ffprobe', ['-v', 'quiet', '-print_format', 'json', '-show_format', trimmedPath])
+    const trimmedDuration = parseFloat(JSON.parse(trimmedProbe).format.duration)
+    assert.ok(Math.abs(trimmedDuration - 0.5) < 0.15, `Unexpected trimmed ${format} duration: ${trimmedDuration}`)
+  }
+  const invalidFormatRes = await fetch(base + '/api/trim-video', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ videoId: uploaded.videoId, startTime: 0.25, endTime: 0.75 }),
+    body: JSON.stringify({ videoId: uploaded.videoId, startTime: 0, endTime: 0.5, format: 'avi' }),
   })
-  assert.equal(trimmedRes.headers.get('content-type'), 'video/mp4')
-  const trimmedPath = path.join(root, 'trimmed.mp4')
-  await writeFile(trimmedPath, Buffer.from(await trimmedRes.arrayBuffer()))
-  const { stdout: trimmedProbe } = await promisify(execFile)(process.env.FFPROBE_PATH || 'ffprobe', ['-v', 'quiet', '-print_format', 'json', '-show_format', trimmedPath])
-  const trimmedDuration = parseFloat(JSON.parse(trimmedProbe).format.duration)
-  assert.ok(Math.abs(trimmedDuration - 0.5) < 0.15, `Unexpected trimmed duration: ${trimmedDuration}`)
+  assert.equal(invalidFormatRes.status, 400)
   const options = { removeBackground: false, backgroundRemovalMode: 'chromakey', backgroundRemovalStrength: 0, chromaKey: { color: '#008000', similarity: 0.2, blend: 0.1 } }
   const body = { videoId: uploaded.videoId, frameSettings: { startTime: 0, endTime: 1, fps: 4, maxFrames: 4 }, ...options }
   const preview = await post('/api/preview', body)

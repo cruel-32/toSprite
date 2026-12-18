@@ -6,7 +6,7 @@ import { sharpenAlphaChannel } from './alpha'
 import { ffmpegPath, ffprobePath } from './media-binaries'
 import { zipSync } from 'fflate'
 import { pathToFileURL } from 'node:url'
-import type { ChromaKeySettings, CropArea, FrameExtractSettings, OutputOptions } from './types'
+import type { ChromaKeySettings, CropArea, FrameExtractSettings, OutputOptions, TrimVideoFormat } from './types'
 
 const execFileAsync = promisify(execFile)
 
@@ -72,14 +72,16 @@ export async function createGifPlayback(inputPath: string, outputPath: string): 
 }
 
 /**
- * Trims a video to the exact [startTime, endTime] range and encodes it to MP4
- * (H.264/AAC) so the cut is frame-accurate rather than snapped to keyframes.
+ * Trims a video to the exact [startTime, endTime] range and encodes it into
+ * the requested format (mp4, webm, mov, or gif) so the cut is frame-accurate
+ * rather than snapped to keyframes.
  */
 export async function trimVideo(
   inputPath: string,
   outputPath: string,
   startTime: number,
-  endTime: number
+  endTime: number,
+  format: TrimVideoFormat = 'mp4'
 ): Promise<void> {
   const isFFmpegInstalled = await checkFFmpegInstalled()
   if (!isFFmpegInstalled) {
@@ -91,21 +93,52 @@ export async function trimVideo(
     throw new Error('올바른 시작 시간과 종료 시간을 지정해주세요.')
   }
 
+  let formatArgs: string[]
+  switch (format) {
+    case 'mp4':
+    case 'mov':
+      formatArgs = [
+        '-map', '0:v:0',
+        '-map', '0:a?',
+        '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+        '-c:v', 'libx264',
+        '-preset', 'fast',
+        '-crf', '18',
+        '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac',
+        '-movflags', '+faststart',
+      ]
+      break
+    case 'webm':
+      formatArgs = [
+        '-map', '0:v:0',
+        '-map', '0:a?',
+        '-c:v', 'libvpx-vp9',
+        '-crf', '28',
+        '-b:v', '0',
+        '-deadline', 'realtime',
+        '-cpu-used', '4',
+        '-pix_fmt', 'yuv420p',
+        '-c:a', 'libopus',
+      ]
+      break
+    case 'gif':
+      formatArgs = [
+        '-map', '0:v:0',
+        '-an',
+        '-vf', 'split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5',
+        '-loop', '0',
+      ]
+      break
+  }
+
   try {
     await execFileAsync(ffmpegPath(), [
       '-y',
       '-ss', String(startTime),
       '-i', inputPath,
       '-t', String(duration),
-      '-map', '0:v:0',
-      '-map', '0:a?',
-      '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
-      '-c:v', 'libx264',
-      '-preset', 'fast',
-      '-crf', '18',
-      '-pix_fmt', 'yuv420p',
-      '-c:a', 'aac',
-      '-movflags', '+faststart',
+      ...formatArgs,
       outputPath,
     ], { maxBuffer: 100 * 1024 * 1024, timeout: 600_000 })
   } catch (error: unknown) {
