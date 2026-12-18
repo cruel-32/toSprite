@@ -85,6 +85,7 @@ export interface UploadResponse {
   success: boolean;
   videoId?: string;
   videoUrl?: string;
+  sourceFormat?: 'video' | 'gif';
   duration?: number;
   width?: number;
   height?: number;

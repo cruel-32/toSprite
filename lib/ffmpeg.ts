@@ -71,6 +71,53 @@ export async function createGifPlayback(inputPath: string, outputPath: string): 
   ], { maxBuffer: 100 * 1024 * 1024, timeout: 600_000 })
 }
 
+/**
+ * Trims a video to the exact [startTime, endTime] range and encodes it to MP4
+ * (H.264/AAC) so the cut is frame-accurate rather than snapped to keyframes.
+ */
+export async function trimVideo(
+  inputPath: string,
+  outputPath: string,
+  startTime: number,
+  endTime: number
+): Promise<void> {
+  const isFFmpegInstalled = await checkFFmpegInstalled()
+  if (!isFFmpegInstalled) {
+    throw new FFmpegNotFoundError()
+  }
+
+  const duration = endTime - startTime
+  if (!Number.isFinite(startTime) || !Number.isFinite(endTime) || startTime < 0 || duration <= 0) {
+    throw new Error('올바른 시작 시간과 종료 시간을 지정해주세요.')
+  }
+
+  try {
+    await execFileAsync(ffmpegPath(), [
+      '-y',
+      '-ss', String(startTime),
+      '-i', inputPath,
+      '-t', String(duration),
+      '-map', '0:v:0',
+      '-map', '0:a?',
+      '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+      '-c:v', 'libx264',
+      '-preset', 'fast',
+      '-crf', '18',
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-movflags', '+faststart',
+      outputPath,
+    ], { maxBuffer: 100 * 1024 * 1024, timeout: 600_000 })
+  } catch (error: unknown) {
+    const err = error as { stderr?: string; code?: string }
+    if (err.code === 'ENOENT' || err.stderr?.includes('command not found') || err.stderr?.includes('not recognized')) {
+      throw new FFmpegNotFoundError()
+    }
+    console.error('Error trimming video:', error)
+    throw new Error('비디오 구간 자르기에 실패했어요')
+  }
+}
+
 /** Strictly validates a color string before it's interpolated into a shell command. */
 function sanitizeHexColor(input: string): string {
   const match = /^#?([0-9a-fA-F]{6})$/.exec(input.trim())

@@ -5,6 +5,44 @@ import path from 'path'
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || '/tmp/uploads'
 
+function resolveSourceFormat(metadata: { sourceFormat?: string; filepath?: string }): 'video' | 'gif' {
+  if (metadata.sourceFormat === 'gif' || metadata.sourceFormat === 'video') {
+    return metadata.sourceFormat
+  }
+  return path.extname(metadata.filepath || '').toLowerCase() === '.gif' ? 'gif' : 'video'
+}
+
+export async function HEAD(
+  _request: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  try {
+    const { id: videoId } = await params
+    const metadataPath = path.join(UPLOAD_DIR, `${videoId}.json`)
+
+    if (!existsSync(metadataPath)) {
+      return new NextResponse(null, { status: 404 })
+    }
+
+    const metadata = JSON.parse(await readFile(metadataPath, 'utf-8'))
+    const playbackPath = metadata.playbackPath || metadata.filepath
+    if (!existsSync(playbackPath)) {
+      return new NextResponse(null, { status: 404 })
+    }
+
+    return new NextResponse(null, {
+      status: 200,
+      headers: {
+        'X-Source-Format': resolveSourceFormat(metadata),
+        'Cache-Control': 'public, max-age=3600',
+      },
+    })
+  } catch (error) {
+    console.error('Error serving video metadata:', error)
+    return new NextResponse(null, { status: 500 })
+  }
+}
+
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -49,6 +87,7 @@ export async function GET(
         'Content-Type': contentType,
         'Content-Length': videoBuffer.length.toString(),
         'Accept-Ranges': 'bytes',
+        'X-Source-Format': resolveSourceFormat(metadata),
         'Cache-Control': 'public, max-age=3600'
     }
     const range = request.headers.get('range')

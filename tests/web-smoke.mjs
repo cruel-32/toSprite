@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { createServer } from 'node:net'
-import { mkdir, mkdtemp, readFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import sharp from 'sharp'
 import { unzipSync } from 'fflate'
@@ -18,7 +18,7 @@ const port = socket.address().port
 await new Promise(resolve => socket.close(resolve))
 const base = `http://127.0.0.1:${port}`
 const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)], {
-  env: { ...process.env, UPLOAD_DIR: path.join(root, 'uploads'), OUTPUT_DIR: path.join(root, 'output'), PREVIEW_DIR: path.join(root, 'preview'), PREVIEW_FRAME_DIR: path.join(root, 'background') },
+  env: { ...process.env, UPLOAD_DIR: path.join(root, 'uploads'), OUTPUT_DIR: path.join(root, 'output'), PREVIEW_DIR: path.join(root, 'preview'), PREVIEW_FRAME_DIR: path.join(root, 'background'), TRIM_VIDEO_DIR: path.join(root, 'trim-video') },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 let logs = ''
@@ -55,7 +55,21 @@ try {
   uploadForm.set('video', new Blob([await readFile(video)], { type: 'video/mp4' }), 'video.mp4')
   const uploaded = await (await request('/api/upload', { method: 'POST', body: uploadForm })).json()
   assert.equal(uploaded.success, true)
+  assert.equal(uploaded.sourceFormat, 'video')
   assert.equal(uploaded.width, 32)
+  const videoHead = await request(`/api/upload/${uploaded.videoId}`, { method: 'HEAD' })
+  assert.equal(videoHead.headers.get('x-source-format'), 'video')
+  const trimmedRes = await request('/api/trim-video', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ videoId: uploaded.videoId, startTime: 0.25, endTime: 0.75 }),
+  })
+  assert.equal(trimmedRes.headers.get('content-type'), 'video/mp4')
+  const trimmedPath = path.join(root, 'trimmed.mp4')
+  await writeFile(trimmedPath, Buffer.from(await trimmedRes.arrayBuffer()))
+  const { stdout: trimmedProbe } = await promisify(execFile)(process.env.FFPROBE_PATH || 'ffprobe', ['-v', 'quiet', '-print_format', 'json', '-show_format', trimmedPath])
+  const trimmedDuration = parseFloat(JSON.parse(trimmedProbe).format.duration)
+  assert.ok(Math.abs(trimmedDuration - 0.5) < 0.15, `Unexpected trimmed duration: ${trimmedDuration}`)
   const options = { removeBackground: false, backgroundRemovalMode: 'chromakey', backgroundRemovalStrength: 0, chromaKey: { color: '#008000', similarity: 0.2, blend: 0.1 } }
   const body = { videoId: uploaded.videoId, frameSettings: { startTime: 0, endTime: 1, fps: 4, maxFrames: 4 }, ...options }
   const preview = await post('/api/preview', body)
@@ -75,7 +89,16 @@ try {
   gifForm.set('video', new Blob([await animatedGifFixture()], { type: 'image/gif' }), 'animation.GIF')
   const gif = await (await request('/api/upload', { method: 'POST', body: gifForm })).json()
   assert.equal(gif.success, true)
+  assert.equal(gif.sourceFormat, 'gif')
   assert.ok(Math.abs(gif.duration - 0.4) < 0.02)
+  const gifHead = await request(`/api/upload/${gif.videoId}`, { method: 'HEAD' })
+  assert.equal(gifHead.headers.get('x-source-format'), 'gif')
+  const gifTrimRes = await fetch(base + '/api/trim-video', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ videoId: gif.videoId, startTime: 0, endTime: 0.2 }),
+  })
+  assert.equal(gifTrimRes.status, 400)
   const playback = await request(gif.videoUrl)
   assert.equal(playback.headers.get('content-type'), 'video/webm')
   const playbackBytes = Buffer.from(await playback.arrayBuffer())

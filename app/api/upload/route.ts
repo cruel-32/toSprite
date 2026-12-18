@@ -87,6 +87,7 @@ export async function POST(request: NextRequest) {
       success: true,
       videoId,
       videoUrl: `/api/upload/${videoId}`,
+      sourceFormat: metadata.sourceFormat,
       duration: videoInfo.duration,
       width: videoInfo.width,
       height: videoInfo.height

@@ -1,7 +1,7 @@
 "use client"
 
 import { useSearchParams, useRouter } from 'next/navigation'
-import { useState, useCallback, useRef, Suspense } from 'react'
+import { useState, useCallback, useRef, useEffect, Suspense } from 'react'
 import { VideoPlayer, type VideoPlayerHandle } from '@/components/video-player'
 import { SpritePreview, type SequenceItem } from '@/components/sprite-preview'
 import { CropSelector } from '@/components/crop-selector'
@@ -13,7 +13,7 @@ import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { ArrowLeft, Camera, Crop, Download, Loader2, RefreshCw, Sparkles, Timer, Wand2 } from 'lucide-react'
+import { ArrowLeft, Camera, Crop, Download, Film, Loader2, RefreshCw, Sparkles, Timer, Wand2 } from 'lucide-react'
 import type { ChromaKeySettings, CropArea, FrameExtractSettings } from '@/lib/types'
 
 function EditorContent() {
@@ -70,6 +70,29 @@ function EditorContent() {
 
   const [downloadingFrame, setDownloadingFrame] = useState(false)
   const [frameDownloadError, setFrameDownloadError] = useState<string | null>(null)
+  const [sourceFormat, setSourceFormat] = useState<'video' | 'gif' | null>(null)
+  const [downloadingVideo, setDownloadingVideo] = useState(false)
+  const [videoDownloadError, setVideoDownloadError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!videoId) {
+      setSourceFormat(null)
+      return
+    }
+    let cancelled = false
+    fetch(`/api/upload/${videoId}`, { method: 'HEAD' })
+      .then((res) => {
+        if (cancelled || !res.ok) return
+        const format = res.headers.get('X-Source-Format')
+        if (format === 'video' || format === 'gif') {
+          setSourceFormat(format)
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [videoId])
 
   const [previewLoading, setPreviewLoading] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
@@ -181,6 +204,48 @@ function EditorContent() {
       setDownloadingFrame(false)
     }
   }, [handleCaptureFrame, removeBackground, backgroundRemovalMode, backgroundRemovalStrength, chromaKey, currentTime])
+
+  const handleDownloadTrimmedVideo = useCallback(async () => {
+    if (!videoId) return
+    if (frameSettings.endTime <= frameSettings.startTime) {
+      setVideoDownloadError('종료 시간은 시작 시간보다 커야 해요.')
+      return
+    }
+
+    setDownloadingVideo(true)
+    setVideoDownloadError(null)
+
+    try {
+      const response = await fetch('/api/trim-video', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          videoId,
+          startTime: frameSettings.startTime,
+          endTime: frameSettings.endTime,
+        }),
+      })
+
+      if (!response.ok) {
+        const data = await response.json().catch(() => null)
+        throw new Error(data?.error || '비디오 구간 다운로드에 실패했어요')
+      }
+
+      const blob = await response.blob()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `video-${frameSettings.startTime.toFixed(2)}s-${frameSettings.endTime.toFixed(2)}s.mp4`
+      link.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      setVideoDownloadError(err instanceof Error ? err.message : '비디오 구간 다운로드에 실패했어요')
+    } finally {
+      setDownloadingVideo(false)
+    }
+  }, [videoId, frameSettings.startTime, frameSettings.endTime])
 
   // Once a preview exists, the frames the user has added/removed/duplicated
   // there are what actually gets generated — not the raw fps*duration estimate.
@@ -402,6 +467,23 @@ function EditorContent() {
                 <Camera className="w-4 h-4" />
               )}
             </Button>
+
+            {sourceFormat === 'video' && (
+              <Button
+                variant="outline"
+                size="icon"
+                title="현재 기간 비디오 다운로드"
+                aria-label="현재 기간 비디오 다운로드"
+                onClick={handleDownloadTrimmedVideo}
+                disabled={downloadingVideo || duration <= 0 || frameSettings.endTime <= frameSettings.startTime}
+              >
+                {downloadingVideo ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Film className="w-4 h-4" />
+                )}
+              </Button>
+            )}
           </div>
 
           <VideoPlayer
@@ -474,6 +556,12 @@ function EditorContent() {
           {frameDownloadError && (
             <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-md">
               <p className="text-sm text-destructive">{frameDownloadError}</p>
+            </div>
+          )}
+
+          {videoDownloadError && (
+            <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-md">
+              <p className="text-sm text-destructive">{videoDownloadError}</p>
             </div>
           )}
         </div>
