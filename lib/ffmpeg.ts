@@ -81,7 +81,8 @@ export async function trimVideo(
   outputPath: string,
   startTime: number,
   endTime: number,
-  format: TrimVideoFormat = 'mp4'
+  format: TrimVideoFormat = 'mp4',
+  crop?: CropArea
 ): Promise<void> {
   const isFFmpegInstalled = await checkFFmpegInstalled()
   if (!isFFmpegInstalled) {
@@ -93,14 +94,19 @@ export async function trimVideo(
     throw new Error('올바른 시작 시간과 종료 시간을 지정해주세요.')
   }
 
+  const cropFilter = crop
+    ? `crop=${Math.round(crop.width)}:${Math.round(crop.height)}:${Math.round(crop.x)}:${Math.round(crop.y)}`
+    : null
+
   let formatArgs: string[]
   switch (format) {
     case 'mp4':
-    case 'mov':
+    case 'mov': {
+      const vf = [cropFilter, 'pad=ceil(iw/2)*2:ceil(ih/2)*2'].filter(Boolean).join(',')
       formatArgs = [
         '-map', '0:v:0',
         '-map', '0:a?',
-        '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+        '-vf', vf,
         '-c:v', 'libx264',
         '-preset', 'fast',
         '-crf', '18',
@@ -109,10 +115,12 @@ export async function trimVideo(
         '-movflags', '+faststart',
       ]
       break
+    }
     case 'webm':
       formatArgs = [
         '-map', '0:v:0',
         '-map', '0:a?',
+        ...(cropFilter ? ['-vf', cropFilter] : []),
         '-c:v', 'libvpx-vp9',
         '-crf', '28',
         '-b:v', '0',
@@ -126,7 +134,7 @@ export async function trimVideo(
       formatArgs = [
         '-map', '0:v:0',
         '-an',
-        '-vf', 'split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5',
+        '-vf', `${cropFilter ? `${cropFilter},` : ''}split[s0][s1];[s0]palettegen=stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=5`,
         '-loop', '0',
       ]
       break

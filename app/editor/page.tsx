@@ -237,6 +237,7 @@ function EditorContent() {
           startTime: frameSettings.startTime,
           endTime: frameSettings.endTime,
           format: trimFormat,
+          crop: cropArea,
         }),
       })
 
@@ -258,7 +259,7 @@ function EditorContent() {
     } finally {
       setDownloadingVideo(false)
     }
-  }, [videoId, frameSettings.startTime, frameSettings.endTime, trimFormat])
+  }, [videoId, frameSettings.startTime, frameSettings.endTime, trimFormat, cropArea])
 
   // Once a preview exists, the frames the user has added/removed/duplicated
   // there are what actually gets generated — not the raw fps*duration estimate.
@@ -504,6 +505,11 @@ function EditorContent() {
                     <p className="text-xs text-muted-foreground">
                       구간: {formatTime(frameSettings.startTime)} ~ {formatTime(frameSettings.endTime)} ({formatTime(Math.max(0, frameSettings.endTime - frameSettings.startTime))})
                     </p>
+                    {cropArea && (
+                      <p className="text-xs text-muted-foreground">
+                        크롭 적용: {Math.round(cropArea.width)} × {Math.round(cropArea.height)}
+                      </p>
+                    )}
                   </div>
 
                   <div className="space-y-2">

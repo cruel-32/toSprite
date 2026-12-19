@@ -4,7 +4,8 @@ import { existsSync } from 'fs'
 import path from 'path'
 import { v4 as uuidv4 } from 'uuid'
 import { trimVideo, checkFFmpegInstalled, FFmpegNotFoundError } from '@/lib/ffmpeg'
-import type { TrimVideoFormat } from '@/lib/types'
+import { clampCrop } from '@/lib/crop'
+import type { CropArea, TrimVideoFormat } from '@/lib/types'
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || '/tmp/uploads'
 const TRIM_VIDEO_DIR = process.env.TRIM_VIDEO_DIR || '/tmp/trim-video'
@@ -62,6 +63,22 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const rawCrop = body?.crop
+    let crop: CropArea | undefined
+    if (rawCrop != null) {
+      const x = Math.round(Number(rawCrop.x))
+      const y = Math.round(Number(rawCrop.y))
+      const width = Math.round(Number(rawCrop.width))
+      const height = Math.round(Number(rawCrop.height))
+      if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+        return NextResponse.json(
+          { success: false, error: '올바른 크롭 영역을 지정해주세요.' },
+          { status: 400 }
+        )
+      }
+      crop = { x, y, width, height }
+    }
+
     const metadataPath = path.join(UPLOAD_DIR, `${videoId}.json`)
     if (!existsSync(metadataPath)) {
       return NextResponse.json(
@@ -98,12 +115,16 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const clampedCrop = crop && Number.isFinite(Number(metadata.width)) && Number.isFinite(Number(metadata.height)) && metadata.width > 0 && metadata.height > 0
+      ? clampCrop(crop, Number(metadata.width), Number(metadata.height))
+      : crop
+
     const id = uuidv4()
     tempDir = path.join(TRIM_VIDEO_DIR, id)
     await mkdir(tempDir, { recursive: true })
 
     const outputPath = path.join(tempDir, `trimmed.${format}`)
-    await trimVideo(metadata.filepath, outputPath, startTime, clampedEndTime, format)
+    await trimVideo(metadata.filepath, outputPath, startTime, clampedEndTime, format, clampedCrop)
 
     const buffer = await readFile(outputPath)
     const filename = `video-${startTime.toFixed(2)}s-${clampedEndTime.toFixed(2)}s.${format}`

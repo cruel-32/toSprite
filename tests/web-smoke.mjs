@@ -63,14 +63,18 @@ try {
     const trimmedRes = await request('/api/trim-video', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ videoId: uploaded.videoId, startTime: 0.25, endTime: 0.75, format }),
+      body: JSON.stringify({ videoId: uploaded.videoId, startTime: 0.25, endTime: 0.75, format, crop: { x: 4, y: 4, width: 16, height: 16 } }),
     })
     assert.equal(trimmedRes.headers.get('content-type'), expectedMime)
     const trimmedPath = path.join(root, `trimmed.${format}`)
     await writeFile(trimmedPath, Buffer.from(await trimmedRes.arrayBuffer()))
-    const { stdout: trimmedProbe } = await promisify(execFile)(process.env.FFPROBE_PATH || 'ffprobe', ['-v', 'quiet', '-print_format', 'json', '-show_format', trimmedPath])
-    const trimmedDuration = parseFloat(JSON.parse(trimmedProbe).format.duration)
+    const { stdout: trimmedProbe } = await promisify(execFile)(process.env.FFPROBE_PATH || 'ffprobe', ['-v', 'quiet', '-print_format', 'json', '-show_format', '-show_streams', trimmedPath])
+    const probeData = JSON.parse(trimmedProbe)
+    const trimmedDuration = parseFloat(probeData.format.duration)
     assert.ok(Math.abs(trimmedDuration - 0.5) < 0.15, `Unexpected trimmed ${format} duration: ${trimmedDuration}`)
+    const videoStream = probeData.streams.find(s => s.codec_type === 'video')
+    assert.equal(videoStream.width, 16)
+    assert.equal(videoStream.height, 16)
   }
   const invalidFormatRes = await fetch(base + '/api/trim-video', {
     method: 'POST',
