@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { Upload, FileVideo, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -22,7 +22,13 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
 
-  const validateFile = (file: File): string | null => {
+  useEffect(() => {
+    if (effectiveMaxFileSize === null) {
+      setError(null)
+    }
+  }, [effectiveMaxFileSize])
+
+  const validateFile = useCallback((file: File): string | null => {
     if (!isTimelineFile(file.name, file.type)) {
       return '동영상 또는 GIF 파일을 업로드해주세요 (MP4, WebM, OGG, MOV, AVI, MKV, GIF)'
     }
@@ -30,9 +36,9 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
       return `파일 크기는 ${formatFileSize(effectiveMaxFileSize)} 이하여야 해요`
     }
     return null
-  }
+  }, [effectiveMaxFileSize])
 
-  const handleFile = (file: File) => {
+  const handleFile = useCallback((file: File) => {
     const validationError = validateFile(file)
     if (validationError) {
       setError(validationError)
@@ -40,7 +46,7 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
     }
     setError(null)
     setSelectedFile(file)
-  }
+  }, [validateFile])
 
   const handleDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault()
@@ -57,12 +63,12 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
     setIsDragging(false)
     const file = e.dataTransfer.files[0]
     if (file) handleFile(file)
-  }, [])
+  }, [handleFile])
 
   const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (file) handleFile(file)
-  }, [])
+  }, [handleFile])
 
   const handleUpload = async () => {
     if (!selectedFile) return
