@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { readFile } from 'fs/promises'
-import { existsSync } from 'fs'
+import { readFile, stat } from 'fs/promises'
+import { createReadStream, existsSync } from 'fs'
+import { Readable } from 'node:stream'
 import path from 'path'
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || '/tmp/uploads'
@@ -69,7 +70,8 @@ export async function GET(
       )
     }
 
-    const videoBuffer = await readFile(playbackPath)
+    const fileStat = await stat(playbackPath)
+    const fileSize = fileStat.size
 
     // Determine content type based on file extension
     const ext = path.extname(playbackPath).toLowerCase()
@@ -85,7 +87,7 @@ export async function GET(
 
     const headers: Record<string, string> = {
         'Content-Type': contentType,
-        'Content-Length': videoBuffer.length.toString(),
+        'Content-Length': fileSize.toString(),
         'Accept-Ranges': 'bytes',
         'X-Source-Format': resolveSourceFormat(metadata),
         'Cache-Control': 'public, max-age=3600'
@@ -93,16 +95,18 @@ export async function GET(
     const range = request.headers.get('range')
     if (range) {
       const match = /^bytes=(\d*)-(\d*)$/.exec(range)
-      const start = match?.[1] ? Number(match[1]) : match?.[2] ? Math.max(0, videoBuffer.length - Number(match[2])) : NaN
-      const end = match?.[1] && match[2] ? Math.min(Number(match[2]), videoBuffer.length - 1) : videoBuffer.length - 1
-      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || start >= videoBuffer.length) {
-        return new NextResponse(null, { status: 416, headers: { 'Content-Range': `bytes */${videoBuffer.length}` } })
+      const start = match?.[1] ? Number(match[1]) : match?.[2] ? Math.max(0, fileSize - Number(match[2])) : NaN
+      const end = match?.[1] && match[2] ? Math.min(Number(match[2]), fileSize - 1) : fileSize - 1
+      if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || start > end || start >= fileSize) {
+        return new NextResponse(null, { status: 416, headers: { 'Content-Range': `bytes */${fileSize}` } })
       }
-      headers['Content-Range'] = `bytes ${start}-${end}/${videoBuffer.length}`
+      headers['Content-Range'] = `bytes ${start}-${end}/${fileSize}`
       headers['Content-Length'] = String(end - start + 1)
-      return new NextResponse(new Uint8Array(videoBuffer.subarray(start, end + 1)), { status: 206, headers })
+      const stream = Readable.toWeb(createReadStream(playbackPath, { start, end })) as ReadableStream
+      return new NextResponse(stream, { status: 206, headers })
     }
-    return new NextResponse(new Uint8Array(videoBuffer), { headers })
+    const stream = Readable.toWeb(createReadStream(playbackPath)) as ReadableStream
+    return new NextResponse(stream, { headers })
   } catch (error) {
     console.error('Error serving video:', error)
     return NextResponse.json(

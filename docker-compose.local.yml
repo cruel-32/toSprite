@@ -10,7 +10,10 @@ services:
       - NODE_ENV=development
       - UPLOAD_DIR=/tmp/uploads
       - OUTPUT_DIR=/tmp/output
+      - DB_PATH=/data/tosprite.db
       - MAX_FILE_SIZE=104857600  # 100MB
+      - OPERATOR_EMAILS=${OPERATOR_EMAILS:-cshee8508@gmail.com}
+      - OPERATOR_PASSWORD=${OPERATOR_PASSWORD:-}
       - WATCHPACK_POLLING=true
       # `pnpm exec` refuses to silently purge/reinstall a stale node_modules
       # (e.g. after a dependency is added on the host while the container's
@@ -24,8 +27,10 @@ services:
       - /app/.next
       - upload_data:/tmp/uploads
       - output_data:/tmp/output
+      - app_data:/data
     command: sh -c "node scripts/package-skill.mjs && pnpm exec next dev -H 0.0.0.0 -p 3003"
 
 volumes:
   upload_data:
   output_data:
+  app_data:

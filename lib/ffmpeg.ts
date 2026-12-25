@@ -230,7 +230,8 @@ export async function extractFrames(
 
   try {
     const inputOptions = path.extname(inputPath).toLowerCase() === '.gif' ? ['-ignore_loop', '1'] : []
-    await execFileAsync(ffmpegPath(), ['-y', ...inputOptions, '-i', inputPath, '-vf', filters.join(','), '-frames:v', String(maxFrames), outputPattern], { maxBuffer: 100 * 1024 * 1024, timeout: 600_000 })
+    const frameLimitArgs = maxFrames > 0 ? ['-frames:v', String(maxFrames)] : []
+    await execFileAsync(ffmpegPath(), ['-y', ...inputOptions, '-i', inputPath, '-vf', filters.join(','), ...frameLimitArgs, outputPattern], { maxBuffer: 100 * 1024 * 1024, timeout: 600_000 })
 
     const files = await fs.readdir(outputDir)
     const frameFiles = files

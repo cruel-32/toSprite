@@ -1,5 +1,7 @@
 import type { Metadata } from 'next'
 import { Inter } from 'next/font/google'
+import { OperatorAuthProvider } from '@/components/operator-auth-provider'
+import { OperatorAuthNav } from '@/components/operator-auth-nav'
 import './globals.css'
 
 const inter = Inter({ subsets: ['latin'] })
@@ -17,12 +19,15 @@ export default function RootLayout({
   return (
     <html lang="ko">
       <body className={inter.className}>
-        <main className="min-h-screen bg-background">
-          <nav className="border-b px-6 py-3 text-right text-sm" aria-label="AI 도구">
-            <a href="/ai" className="underline">AI 연결 · Skill 다운로드</a>
-          </nav>
-          {children}
-        </main>
+        <OperatorAuthProvider>
+          <main className="min-h-screen bg-background">
+            <nav className="border-b px-6 py-3 flex items-center justify-end gap-4 text-sm" aria-label="상단 메뉴">
+              <a href="/ai" className="underline">AI 연결 · Skill 다운로드</a>
+              <OperatorAuthNav />
+            </nav>
+            {children}
+          </main>
+        </OperatorAuthProvider>
       </body>
     </html>
   )

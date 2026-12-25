@@ -1,13 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { writeFile, mkdir, rm } from 'fs/promises'
-import { existsSync } from 'fs'
+import { createWriteStream, existsSync } from 'fs'
+import { Readable } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
+import type { ReadableStream as NodeReadableStream } from 'node:stream/web'
 import path from 'path'
 import { v4 as uuidv4 } from 'uuid'
 import { getVideoInfo, createGifPlayback } from '@/lib/ffmpeg'
 import { isTimelineFile, TIMELINE_EXTENSIONS } from '@/lib/media-formats'
+import { getCurrentOperator } from '@/lib/auth'
+import { formatFileSize, MAX_FILE_SIZE as DEFAULT_MAX_FILE_SIZE } from '@/lib/utils'
 
 const UPLOAD_DIR = process.env.UPLOAD_DIR || '/tmp/uploads'
-const MAX_FILE_SIZE = 100 * 1024 * 1024 // 100MB
 
 export async function POST(request: NextRequest) {
   const createdFiles: string[] = []
@@ -22,10 +26,13 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    // Validate file size
-    if (file.size > MAX_FILE_SIZE) {
+    const operator = getCurrentOperator(request)
+    const maxFileSize = Number(process.env.MAX_FILE_SIZE) || DEFAULT_MAX_FILE_SIZE
+
+    // Validate file size (operators have no upload size limit)
+    if (!operator && file.size > maxFileSize) {
       return NextResponse.json(
-        { success: false, error: '파일이 너무 커요. 최대 100MB까지 업로드할 수 있어요.' },
+        { success: false, error: `파일이 너무 커요. 최대 ${formatFileSize(maxFileSize)}까지 업로드할 수 있어요.` },
         { status: 400 }
       )
     }
@@ -50,11 +57,12 @@ export async function POST(request: NextRequest) {
     const filename = `${videoId}${ext}`
     const filepath = path.join(UPLOAD_DIR, filename)
 
-    // Convert file to buffer and save
-    const bytes = await file.arrayBuffer()
-    const buffer = Buffer.from(bytes)
+    // Stream file to disk so large operator uploads do not exhaust memory
     createdFiles.push(filepath)
-    await writeFile(filepath, buffer)
+    await pipeline(
+      Readable.fromWeb(file.stream() as unknown as NodeReadableStream),
+      createWriteStream(filepath)
+    )
 
     // Get video metadata using ffprobe
     const videoInfo = await getVideoInfo(filepath)

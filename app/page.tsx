@@ -4,12 +4,14 @@ import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { VideoUpload } from '@/components/video-upload'
 import { PngObjectSplitter } from '@/components/png-object-splitter'
+import { useOperatorAuth } from '@/components/operator-auth-provider'
 import { FileVideo, Scissors } from 'lucide-react'
 
 type HomeTab = 'video' | 'png'
 
 export default function HomePage() {
   const router = useRouter()
+  const { isOperator } = useOperatorAuth()
   const [tab, setTab] = useState<HomeTab>('video')
 
   const handleUploadComplete = (videoId: string) => {
@@ -61,7 +63,9 @@ export default function HomePage() {
                 </div>
                 <h3 className="font-medium mb-1">동영상·GIF 업로드</h3>
                 <p className="text-sm text-muted-foreground">
-                  동영상 또는 GIF 파일을 업로드하세요 (최대 100MB)
+                  {isOperator
+                    ? '동영상 또는 GIF 파일을 업로드하세요 (용량 제한 없음)'
+                    : '동영상 또는 GIF 파일을 업로드하세요 (최대 100MB)'}
                 </p>
               </div>
               <div className="text-center p-4">

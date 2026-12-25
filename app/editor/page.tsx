@@ -9,6 +9,7 @@ import { clampCrop } from '@/lib/crop'
 import { FrameSettings } from '@/components/frame-settings'
 import { OutputSettings, type SpriteOutputSettings } from '@/components/output-settings'
 import { BackgroundRemoval } from '@/components/background-removal'
+import { useOperatorAuth } from '@/components/operator-auth-provider'
 import { Button } from '@/components/ui/button'
 import { Progress } from '@/components/ui/progress'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -28,6 +29,7 @@ import type { ChromaKeySettings, CropArea, FrameExtractSettings, TrimVideoFormat
 function EditorContent() {
   const searchParams = useSearchParams()
   const router = useRouter()
+  const { isOperator } = useOperatorAuth()
   const videoId = searchParams.get('videoId')
 
   const [videoDimensions, setVideoDimensions] = useState({ width: 1920, height: 1080 })
@@ -263,12 +265,12 @@ function EditorContent() {
 
   // Once a preview exists, the frames the user has added/removed/duplicated
   // there are what actually gets generated — not the raw fps*duration estimate.
+  const rawEstimatedFrames = Math.ceil((frameSettings.endTime - frameSettings.startTime) * frameSettings.fps)
   const estimatedFrames = previewId
     ? sequenceItems.length
-    : Math.min(
-        frameSettings.maxFrames,
-        Math.ceil((frameSettings.endTime - frameSettings.startTime) * frameSettings.fps)
-      )
+    : frameSettings.maxFrames > 0
+      ? Math.min(frameSettings.maxFrames, rawEstimatedFrames)
+      : rawEstimatedFrames
 
   const settingsKey = JSON.stringify({ cropArea, frameSettings, removeBackground, backgroundRemovalMode, backgroundRemovalStrength, chromaKey })
   const isPreviewStale = previewId !== null && previewSettingsKeyRef.current !== settingsKey
@@ -410,6 +412,7 @@ function EditorContent() {
                   settings={frameSettings}
                   duration={duration}
                   currentTime={currentTime}
+                  isOperator={isOperator}
                   onSettingsChange={handleFrameSettingsChange}
                   onSeekTo={handleSeekTo}
                 />

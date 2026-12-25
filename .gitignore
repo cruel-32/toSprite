@@ -39,6 +39,7 @@ next-env.d.ts
 # Uploads (local development)
 /uploads
 /tmp
+/data
 /.tosprite-mcp
 /public/downloads
 /.env

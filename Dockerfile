@@ -95,6 +95,7 @@ COPY --from=builder /app/next.config.js ./
 COPY --from=builder /app/tsconfig.json ./
 COPY --from=builder /app/mcp ./mcp
 COPY --from=builder /app/lib ./lib
+COPY --from=builder /app/scripts ./scripts
 
 # Expose port
 EXPOSE 3003 3004

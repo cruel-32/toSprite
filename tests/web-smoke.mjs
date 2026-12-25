@@ -18,7 +18,7 @@ const port = socket.address().port
 await new Promise(resolve => socket.close(resolve))
 const base = `http://127.0.0.1:${port}`
 const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', '127.0.0.1', '-p', String(port)], {
-  env: { ...process.env, UPLOAD_DIR: path.join(root, 'uploads'), OUTPUT_DIR: path.join(root, 'output'), PREVIEW_DIR: path.join(root, 'preview'), PREVIEW_FRAME_DIR: path.join(root, 'background'), TRIM_VIDEO_DIR: path.join(root, 'trim-video') },
+  env: { ...process.env, UPLOAD_DIR: path.join(root, 'uploads'), OUTPUT_DIR: path.join(root, 'output'), PREVIEW_DIR: path.join(root, 'preview'), PREVIEW_FRAME_DIR: path.join(root, 'background'), TRIM_VIDEO_DIR: path.join(root, 'trim-video'), DB_PATH: path.join(root, 'tosprite.db'), OPERATOR_EMAILS: 'cshee8508@gmail.com', OPERATOR_PASSWORD: 'smoke-operator-pass', COOKIE_SECURE: 'false' },
   stdio: ['ignore', 'pipe', 'pipe'],
 })
 let logs = ''
@@ -139,7 +139,24 @@ try {
   invalidGif.set('video', new Blob(['invalid gif'], { type: 'image/gif' }), 'broken.gif')
   const invalidResponse = await fetch(base + '/api/upload', { method: 'POST', body: invalidGif })
   assert.equal((await invalidResponse.json()).success, false)
-  console.log('Web production smoke passed: HTML/CSS, Skill downloads, video/GIF upload, seek, alpha, crop, sprite and ZIP downloads.')
+  // Operator auth & DB management smoke
+  const anonMe = await (await request('/api/auth/me')).json()
+  assert.equal(anonMe.authenticated, false)
+  assert.ok(typeof anonMe.maxFileSize === 'number')
+  const loginRes = await request('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: 'cshee8508@gmail.com', password: 'smoke-operator-pass' }),
+  })
+  const cookie = loginRes.headers.get('set-cookie')?.split(';')[0]
+  assert.ok(cookie, 'Operator login must set session cookie')
+  const authMe = await (await request('/api/auth/me', { headers: { Cookie: cookie } })).json()
+  assert.equal(authMe.authenticated, true)
+  assert.equal(authMe.operator.email, 'cshee8508@gmail.com')
+  assert.equal(authMe.maxFileSize, null)
+  const opList = await (await request('/api/operators', { headers: { Cookie: cookie } })).json()
+  assert.ok(opList.operators.some(o => o.email === 'cshee8508@gmail.com'))
+  console.log('Web production smoke passed: HTML/CSS, Skill downloads, video/GIF upload, seek, alpha, crop, sprite, ZIP downloads, and operator auth.')
 } catch (error) {
   console.error(logs)
   throw error

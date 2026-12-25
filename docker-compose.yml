@@ -9,11 +9,15 @@ services:
       - NODE_ENV=production
       - UPLOAD_DIR=/tmp/uploads
       - OUTPUT_DIR=/tmp/output
+      - DB_PATH=/data/tosprite.db
       - MAX_FILE_SIZE=104857600  # 100MB
       - UPLOAD_TTL_HOURS=24  # 업로드된 원본 동영상 보관 기간
+      - OPERATOR_EMAILS=${OPERATOR_EMAILS:-cshee8508@gmail.com}
+      - OPERATOR_PASSWORD=${OPERATOR_PASSWORD:-}
     volumes:
       - upload_data:/tmp/uploads
       - output_data:/tmp/output
+      - app_data:/data
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3003/').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
@@ -53,4 +57,5 @@ services:
 volumes:
   upload_data:
   output_data:
+  app_data:
   mcp_data:

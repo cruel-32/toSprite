@@ -13,6 +13,7 @@ interface FrameSettingsProps {
   settings: FrameExtractSettings
   duration: number
   currentTime: number
+  isOperator?: boolean
   onSettingsChange: (settings: FrameExtractSettings) => void
   onSeekTo?: (time: number) => void
 }
@@ -21,6 +22,7 @@ export function FrameSettings({
   settings,
   duration,
   currentTime,
+  isOperator = false,
   onSettingsChange,
   onSeekTo
 }: FrameSettingsProps) {
@@ -36,10 +38,10 @@ export function FrameSettings({
     handleChange('endTime', currentTime)
   }
 
-  const estimatedFrames = Math.min(
-    settings.maxFrames,
-    Math.ceil((settings.endTime - settings.startTime) * settings.fps)
-  )
+  const rawEstimated = Math.ceil((settings.endTime - settings.startTime) * settings.fps)
+  const estimatedFrames = settings.maxFrames > 0
+    ? Math.min(settings.maxFrames, rawEstimated)
+    : rawEstimated
 
   return (
     <div className="space-y-4">
@@ -137,17 +139,33 @@ export function FrameSettings({
 
       {/* Max Frames */}
       <div className="space-y-2">
-        <div className="flex justify-between">
+        <div className="flex justify-between items-center">
           <Label>최대 프레임 수</Label>
-          <span className="text-sm font-medium">{settings.maxFrames}</span>
+          <div className="flex items-center gap-2">
+            {isOperator && (
+              <label className="flex items-center gap-1 text-xs text-muted-foreground cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={settings.maxFrames === 0}
+                  onChange={(e) => handleChange('maxFrames', e.target.checked ? 0 : 100)}
+                />
+                제한 없음
+              </label>
+            )}
+            <span className="text-sm font-medium">
+              {settings.maxFrames === 0 ? '제한 없음' : settings.maxFrames}
+            </span>
+          </div>
         </div>
-        <Slider
-          value={[settings.maxFrames]}
-          min={1}
-          max={500}
-          step={1}
-          onValueChange={([value]) => handleChange('maxFrames', value)}
-        />
+        {settings.maxFrames > 0 && (
+          <Slider
+            value={[settings.maxFrames]}
+            min={1}
+            max={isOperator ? 5000 : 500}
+            step={1}
+            onValueChange={([value]) => handleChange('maxFrames', value)}
+          />
+        )}
         <p className="text-xs text-muted-foreground">
           추출할 프레임 수의 상한을 정해요
         </p>

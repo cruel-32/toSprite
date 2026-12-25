@@ -7,12 +7,15 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Progress } from '@/components/ui/progress'
 import { formatFileSize, MAX_FILE_SIZE } from '@/lib/utils'
 import { isTimelineFile } from '@/lib/media-formats'
+import { useOperatorAuth } from '@/components/operator-auth-provider'
 
 interface VideoUploadProps {
   onUploadComplete: (videoId: string) => void
 }
 
 export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
+  const { isOperator, maxFileSize } = useOperatorAuth()
+  const effectiveMaxFileSize = isOperator ? null : (maxFileSize ?? MAX_FILE_SIZE)
   const [isDragging, setIsDragging] = useState(false)
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [uploading, setUploading] = useState(false)
@@ -23,8 +26,8 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
     if (!isTimelineFile(file.name, file.type)) {
       return '동영상 또는 GIF 파일을 업로드해주세요 (MP4, WebM, OGG, MOV, AVI, MKV, GIF)'
     }
-    if (file.size > MAX_FILE_SIZE) {
-      return `파일 크기는 ${formatFileSize(MAX_FILE_SIZE)} 이하여야 해요`
+    if (effectiveMaxFileSize !== null && file.size > effectiveMaxFileSize) {
+      return `파일 크기는 ${formatFileSize(effectiveMaxFileSize)} 이하여야 해요`
     }
     return null
   }
@@ -144,7 +147,7 @@ export function VideoUpload({ onUploadComplete }: VideoUploadProps) {
               또는 클릭해서 파일 선택
             </p>
             <p className="text-xs text-muted-foreground">
-              MP4, WebM, OGG, MOV, AVI, MKV, GIF 지원 (최대 {formatFileSize(MAX_FILE_SIZE)})
+              MP4, WebM, OGG, MOV, AVI, MKV, GIF 지원 ({effectiveMaxFileSize === null ? '용량 제한 없음 · 운영자' : `최대 ${formatFileSize(effectiveMaxFileSize)}`})
             </p>
           </div>
         ) : (
